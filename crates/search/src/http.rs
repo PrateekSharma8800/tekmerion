@@ -1,8 +1,11 @@
 //! The one way this crate reaches the network, so tests can fake it.
 
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
 
 use crate::text::allowed;
@@ -31,6 +34,7 @@ impl Web {
         reqwest::Client::builder()
             .user_agent("tekmerion/0.1 (https://github.com/piyushgargog/tekmerion)")
             .timeout(Duration::from_secs(30))
+            .dns_resolver(Arc::new(PublicOnly))
             // A page may not send us on to an address on our own network.
             .redirect(Policy::custom(|to| {
                 if to.previous().len() >= MAX_REDIRECTS || !allowed(to.url().as_str()) {
@@ -42,6 +46,55 @@ impl Web {
             .build()
             .map(Self)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// Any name can point at an address on our own network, so what it points at is
+/// checked too. Redirects come through here as well.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public: Vec<SocketAddr> = found.filter(|a| is_public(a.ip())).collect();
+            if public.is_empty() {
+                return Err("not a public web address".into());
+            }
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
+    }
+}
+
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_documentation()
+                || a == 0
+                || a >= 224
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (18..20).contains(&b)))
+        }
+        IpAddr::V6(ip) => {
+            let s = ip.segments();
+            let inside = |high: u16, low: u16| {
+                let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
+                is_public(Ipv4Addr::new(a, b, c, d).into())
+            };
+            match s {
+                // Forms that carry an IPv4 address. Mobile networks use the second.
+                [0, 0, 0, 0, 0, 0xffff, high, low] => inside(high, low),
+                [0x64, 0xff9b, 0, 0, 0, 0, high, low] => inside(high, low),
+                [0x2002, high, low, ..] => inside(high, low),
+                // Everything public so far starts with 2 or 3.
+                _ => s[0] & 0xe000 == 0x2000 && !(s[0] == 0x2001 && s[1] == 0xdb8),
+            }
+        }
     }
 }
 
@@ -88,4 +141,52 @@ pub(crate) fn encode(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_public_addresses_are_opened() {
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fd12::1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::a00:5",
+            "2002:7f00:1::",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "8.8.8.8",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2606:4700::1111",
+            "::ffff:8.8.8.8",
+            "64:ff9b::808:808",
+        ] {
+            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_for_our_own_computer_is_not_looked_up() {
+        let web = Web::new().unwrap();
+        assert!(web.get("http://localhost:1/").await.is_err());
+        let found = PublicOnly.resolve("localhost".parse().unwrap()).await;
+        let why = found.err().unwrap().to_string();
+        assert_eq!(why, "not a public web address");
+    }
 }
