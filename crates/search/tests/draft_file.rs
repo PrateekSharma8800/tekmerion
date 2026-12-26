@@ -278,3 +278,40 @@ World Health Organization. (2020). Seventh. https://doi.org/10.1000/g";
             .any(|u| u.contains("May 2020"))
     );
 }
+
+#[test]
+fn numbered_list_with_long_wrapped_reference_stays_numbered() {
+    let text = "\
+Tutors help [1].
+
+References
+[1] Kestin, G., Miller, K., Klales, A.,
+Milbourne, T.
+and Ponti, G. AI tutoring outperforms
+in-class
+active learning: an RCT introducing a
+novel
+research-based design. Scientific
+Reports, 2025.
+https://doi.org/10.1000/a";
+    let draft = parse_draft(text);
+    assert_eq!(draft.refs.len(), 1);
+    assert_eq!(draft.refs[0].n, 1);
+    assert_eq!(draft.refs[0].dois, vec!["10.1000/a"]);
+    assert_eq!(draft.lines[0].cites, vec![1]);
+    assert!(draft.lines[0].unmatched.is_empty());
+}
+
+#[test]
+fn wrapped_doi_in_author_year_list_stays_one_reference() {
+    let text = "\
+AI tutoring works (Kestin, 2025).
+
+References
+Kestin, G. (2025). AI tutoring outperforms active learning. https://doi.org/10.1038/s41598-
+025-97652-6";
+    let draft = parse_draft(text);
+    assert_eq!(draft.refs.len(), 1);
+    assert_eq!(draft.refs[0].dois, vec!["10.1038/s41598-025-97652-6"]);
+    assert_eq!(draft.lines[0].cites, vec![1]);
+}
