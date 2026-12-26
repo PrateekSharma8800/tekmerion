@@ -172,6 +172,7 @@ export default function Web({ report, crossed, onCrossed, start }: {
     <div className="web">
       <div className="web-bar">
         <header className="web-top">
+          <strong className="web-name">Tekmerion</strong>
           <nav className="web-nav" aria-label="Screens">
             {TABS.map((t) => (
               <button key={t.id} type="button" aria-current={t.id === tab ? "page" : undefined} onClick={() => { setTab(t.id); window.scrollTo({ top: 0, behavior: "instant" }); }}>

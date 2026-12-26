@@ -43,7 +43,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
         <div className="island" />
         <header className="top">
           <span className="avatar"><Icon name="quote" /></span>
-          <h2 aria-hidden="true" />
+          <h2>Tekmerion</h2>
           <ThemeButton />
         </header>
         <div className="screen">

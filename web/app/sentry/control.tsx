@@ -21,6 +21,25 @@ type Props = {
   onMode: (mode: Mode) => void;
 };
 
+// The lamp on its cord. pool is the paint for the light under it.
+export function Lamp({ pool }: { pool?: string }) {
+  return (
+    <>
+      <g className="swing">
+        <g className="lamp">
+          {pool && <path className="pool" d="M88 134 52 190a92 92 0 0 0 136 0l-36-56z" fill={pool} />}
+          <line x1="120" y1="40" x2="120" y2="84" className="cord" />
+          <rect x="108" y="82" width="24" height="14" rx="3" className="cap" />
+          <path d="M108 96h24l24 40H84z" className="shade" />
+          <ellipse cx="120" cy="136" rx="36" ry="6" className="rim" />
+          <circle cx="120" cy="122" r="9" className="bulb" />
+        </g>
+      </g>
+      <circle cx="120" cy="40" r="3.5" className="pivot" />
+    </>
+  );
+}
+
 // A lamp that is lit by the proof behind a line.
 export function Dial({ share, steps, state, glow, onStep }: { share: number; steps: number; state: State; glow: string; onStep?: (n: number) => void }) {
   const id = useId();
@@ -74,17 +93,7 @@ export function Dial({ share, steps, state, glow, onStep }: { share: number; ste
       <circle className="ring-rail" cx="120" cy="120" r="92" pathLength="360" strokeDasharray={`${SWEEP} 360`} transform="rotate(120 120 120)" />
       <circle className="ring-value" cx="120" cy="120" r="92" pathLength="360" strokeDasharray={`${share * SWEEP} 360`} transform="rotate(120 120 120)" style={{ opacity: share ? 1 : 0 }} />
 
-      <g className="swing">
-        <g className="lamp">
-          <path className="pool" d="M88 134 52 190a92 92 0 0 0 136 0l-36-56z" fill={`url(#${id}-pool)`} />
-          <line x1="120" y1="40" x2="120" y2="84" className="cord" />
-          <rect x="108" y="82" width="24" height="14" rx="3" className="cap" />
-          <path d="M108 96h24l24 40H84z" className="shade" />
-          <ellipse cx="120" cy="136" rx="36" ry="6" className="rim" />
-          <circle cx="120" cy="122" r="9" className="bulb" />
-        </g>
-      </g>
-      <circle cx="120" cy="40" r="3.5" className="pivot" />
+      <Lamp pool={`url(#${id}-pool)`} />
 
       <g className="knob" style={{ transform: `rotate(${angle}deg)` }}>
         <circle cx="120" cy="28" r="10" />

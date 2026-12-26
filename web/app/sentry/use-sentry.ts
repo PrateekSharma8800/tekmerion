@@ -63,7 +63,7 @@ export function useSentry(report: Report, crossed: Crossed, onCrossed: (next: Cr
   }
 
   return {
-    report, crossed, verdicts, hit, change, toggle, openLine, openLive,
+    report, crossed, onCrossed, verdicts, hit, change, toggle, openLine, openLive,
     tab, setTab, source, setSource, line, setLine, mode, setMode, run, setRun,
     sheet, setSheet, live, setLive, asked, setAsked, toast,
   };
