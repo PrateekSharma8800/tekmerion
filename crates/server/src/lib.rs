@@ -31,7 +31,7 @@ pub use news::{Letter, LetterItem, News, Watched};
 pub use store::{Entry, Error, SavedRun, Store, Summary, Who};
 
 /// In bytes. Other requests stay at the usual 2 MB.
-const MAX_SAVED_RUN: usize = 32 * 1024 * 1024;
+const MAX_SAVED_RUN: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AppState {
@@ -109,7 +109,13 @@ impl IntoResponse for Error {
             e @ (Error::NotSignedIn | Error::WrongPassword) => {
                 (StatusCode::UNAUTHORIZED, e.to_string())
             }
-            e @ Error::TooManyTries => (StatusCode::TOO_MANY_REQUESTS, e.to_string()),
+            e @ (Error::TooManyTries | Error::TooManyAccounts) => {
+                (StatusCode::TOO_MANY_REQUESTS, e.to_string())
+            }
+            e @ Error::Full => {
+                eprintln!("the database is full: raise TEKMERION_DB_MB or make room");
+                (StatusCode::INSUFFICIENT_STORAGE, e.to_string())
+            }
             Error::Database(m) => {
                 // The details are for us, not for the caller.
                 eprintln!("database error: {m}");

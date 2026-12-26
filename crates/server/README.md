@@ -27,7 +27,9 @@ Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as 
 - `store.create(...)` makes a report with no owner, which nobody can open over HTTP. For a user, call `store.create_for(&user, ...)`. Reports from before accounts have no owner either.
 - After 10 wrong passwords an email has to wait 15 minutes.
 
-**Before this goes online:** there is no way to reset a forgotten password, nobody checks that an email is really yours, and there is no limit on how many accounts one person makes.
+- 60 new accounts an hour can be made, for everyone together. A user can have 100 reports.
+
+**Still missing:** there is no way to reset a forgotten password, and nobody checks that an email is really yours. Both need a mail account.
 
 ## Routes
 

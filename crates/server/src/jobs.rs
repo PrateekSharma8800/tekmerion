@@ -6,7 +6,7 @@ use tekmerion_core::Problem;
 
 use crate::Result;
 use crate::accounts::User;
-use crate::store::{Store, now, unword, word};
+use crate::store::{Store, now, room_for_one, unword, word};
 
 const MAX_QUESTION: usize = 500;
 
@@ -75,6 +75,10 @@ impl Store {
         }
         self.write(|tx| {
             nothing_going(tx, &owner.id)?;
+            // A repair changes a report that is there already.
+            if kind == JobKind::Report {
+                room_for_one(tx, owner)?;
+            }
             let new = Job {
                 id: uuid::Uuid::new_v4().to_string(),
                 kind,

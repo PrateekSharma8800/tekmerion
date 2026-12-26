@@ -355,3 +355,65 @@ fn a_deleted_report_leaves_no_text_in_the_files() {
     drop((db, store));
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[tokio::test]
+async fn nobody_can_make_endless_accounts() {
+    let app = app(Store::in_memory().unwrap(), false);
+    // The count goes up before the password is looked at, so these are quick.
+    for n in 0..60 {
+        let me = person(&format!("p{n}@test.in"), "short");
+        let (status, _, _) = send(&app, "", "POST", "/api/account", me).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let me = person("late@test.in", "a long password");
+    let (status, _, _) = send(&app, "", "POST", "/api/account", me).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[test]
+fn a_user_has_a_limit_on_reports() {
+    let store = Store::in_memory().unwrap();
+    let me = store.sign_up("me@test.in", "a long password").unwrap();
+    let other = store.sign_up("other@test.in", "a long password").unwrap();
+    let mut last = String::new();
+    for _ in 0..100 {
+        let new = store.create_for(&me, Kind::Draft, "Mine", Who::User);
+        last = new.unwrap().id;
+    }
+    let one_more = || store.create_for(&me, Kind::Draft, "Mine", Who::User);
+    assert!(one_more().is_err());
+    let ask = |kind| store.start_job(&me, kind, "Does it help?", None);
+    assert!(ask(server::JobKind::Report).is_err());
+    assert!(
+        store
+            .create_for(&other, Kind::Draft, "Theirs", Who::User)
+            .is_ok()
+    );
+    store.delete(&last).unwrap();
+    assert!(one_more().is_ok());
+}
+
+#[test]
+fn a_full_database_keeps_what_it_has() {
+    let store = Store::in_memory().unwrap();
+    let kept = store.create(Kind::Draft, "Kept", Who::User).unwrap().id;
+    store.limit_size(1).unwrap();
+    let mut refused = None;
+    for _ in 0..5000 {
+        let new = NewSource {
+            title: "Long ".repeat(90),
+            authors: Vec::new(),
+            year: None,
+            doi: None,
+            url: None,
+        };
+        if let Err(e) = store.add_source(&kept, new, Who::User) {
+            refused = Some(e);
+            break;
+        }
+    }
+    assert!(matches!(refused, Some(server::Error::Full)), "{refused:?}");
+    assert_eq!(store.get(&kept).unwrap().title, "Kept");
+    store.delete(&kept).unwrap();
+    assert!(store.create(Kind::Draft, "New", Who::User).is_ok());
+}

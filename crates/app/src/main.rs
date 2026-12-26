@@ -40,6 +40,12 @@ async fn main() -> Result<(), Failed> {
     }
     // The backend goes first, because it makes the table for the runs.
     let store = Store::open(&file)?;
+    if let Some(mb) = setting("TEKMERION_DB_MB") {
+        let mb = mb
+            .parse()
+            .map_err(|_| "TEKMERION_DB_MB is a whole number")?;
+        store.limit_size(mb)?;
+    }
     let runs = agents::Store::open(&file)?;
     let alerts = Arc::new(Alerts::new(setting("TEKMERION_ALERT_URL")));
     let usual = Limits::default();
@@ -83,9 +89,8 @@ async fn main() -> Result<(), Failed> {
     };
     tokio::spawn(check_papers_daily(jobs.clone(), post, alerts.clone()));
 
-    let backend = axum::serve(listener, router(store, https, jobs)).with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    });
+    let backend =
+        axum::serve(listener, router(store, https, jobs)).with_graceful_shutdown(asked_to_stop());
     if !web {
         return Ok(backend.await?);
     }
@@ -94,6 +99,23 @@ async fn main() -> Result<(), Failed> {
         done = backend => Ok(done?),
         ended = website.wait() => Err(format!("the website stopped: {}", ended?).into()),
     }
+}
+
+/// Ctrl+C, or the signal a host sends before it starts a new version. Requests
+/// that are already here still get their answer.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut stop) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = stop.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Starts the website in `web/`, and installs its packages the first time.

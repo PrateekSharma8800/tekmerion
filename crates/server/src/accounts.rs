@@ -31,6 +31,10 @@ const MAX_PASSWORD: usize = 200;
 /// Wrong passwords for one email before it has to wait.
 const MAX_TRIES: u32 = 10;
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(15 * 60);
+/// New accounts in an hour, for everyone together. The website passes requests
+/// on, so we can't tell one visitor from another here.
+const MAX_NEW: u32 = 60;
+const NEW_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 /// One hash takes 19 MB, so only a few run at once.
 const HASHES_AT_ONCE: usize = 4;
 
@@ -173,6 +177,7 @@ fn hex(bytes: &[u8]) -> String {
 /// Slows down password guessing. Kept in memory, so a restart forgets it.
 pub(crate) struct Guard {
     tries: Mutex<HashMap<String, (u32, Instant)>>,
+    new: Mutex<Option<(u32, Instant)>>,
     hashes: Semaphore,
 }
 
@@ -180,6 +185,7 @@ impl Guard {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             tries: Mutex::default(),
+            new: Mutex::default(),
             hashes: Semaphore::new(HASHES_AT_ONCE),
         })
     }
@@ -193,6 +199,20 @@ impl Guard {
             .or_insert((0, Instant::now()));
         if *count >= MAX_TRIES {
             return Err(Error::TooManyTries);
+        }
+        *count += 1;
+        Ok(())
+    }
+
+    /// Refuses a new account when there were too many in the last hour.
+    fn count_new(&self) -> Result<()> {
+        let mut new = self.new.lock().unwrap_or_else(|e| e.into_inner());
+        let (count, _) = match &mut *new {
+            Some(now) if now.1.elapsed() < NEW_AGAIN_AFTER => now,
+            old => old.insert((0, Instant::now())),
+        };
+        if *count >= MAX_NEW {
+            return Err(Error::TooManyAccounts);
         }
         *count += 1;
         Ok(())
@@ -215,6 +235,7 @@ pub(crate) async fn sign_up(
     State(app): State<AppState>,
     Body(new): Body<SignIn>,
 ) -> Result<Response> {
+    app.guard.count_new()?;
     let _turn = app.guard.hashes.acquire().await;
     let work = move |s: Store| {
         let user = s.sign_up(&new.email, &new.password)?;
