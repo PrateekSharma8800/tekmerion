@@ -8,7 +8,7 @@ mod judge;
 
 use serde::{Deserialize, Serialize};
 
-pub use judge::{Reason, Standing, State};
+pub use judge::{Leaning, Reason, Standing, State};
 
 const MAX_TITLE: usize = 500;
 const MAX_TEXT: usize = 5_000;

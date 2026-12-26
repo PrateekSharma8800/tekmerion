@@ -271,3 +271,52 @@ fn a_line_nobody_checked_never_stands() {
     review(&mut r, "c3", Verdict::Supported, None);
     assert_eq!(states(&r), [State::Stands; 3]);
 }
+
+/// Source, then how many lines fall and how many need a check without it.
+fn leaning(r: &Report) -> Vec<(String, usize, usize)> {
+    let all = r.leaning().into_iter();
+    all.map(|l| (l.source, l.falls.len(), l.check.len()))
+        .collect()
+}
+
+fn weight(source: &str, falls: usize, check: usize) -> (String, usize, usize) {
+    (source.to_string(), falls, check)
+}
+
+/// The numbers in our sample, where s1 was retracted and s4 already counts s3.
+#[test]
+fn the_heaviest_source_comes_first() {
+    let mut r = example();
+    let want = [
+        weight("s1", 1, 1),
+        weight("s3", 1, 1),
+        weight("s2", 0, 1),
+        weight("s4", 0, 0),
+    ];
+    assert_eq!(leaning(&r), want);
+
+    // What rested on a source is still shown after it is crossed out.
+    let before = r.clone();
+    r.cross_out("s1", true).unwrap();
+    assert_eq!(leaning(&r)[0], weight("s1", 1, 1));
+    r.cross_out("s1", false).unwrap();
+    assert_eq!(r, before);
+}
+
+#[test]
+fn a_line_with_two_independent_sources_leans_on_neither() {
+    let mut r = report(Kind::Draft, 2);
+    line(&mut r, &["c1", "c2"], &[]);
+    assert_eq!(leaning(&r), [weight("s1", 0, 0), weight("s2", 0, 0)]);
+    line(&mut r, &["c2"], &[]);
+    line(&mut r, &[], &["l2"]);
+    assert_eq!(leaning(&r), [weight("s2", 1, 1), weight("s1", 0, 0)]);
+}
+
+#[test]
+fn a_line_left_with_an_unchecked_source_needs_a_check() {
+    let mut r = report(Kind::Draft, 2);
+    review(&mut r, "c2", Verdict::Unclear, None);
+    line(&mut r, &["c1", "c2"], &[]);
+    assert_eq!(leaning(&r), [weight("s1", 0, 1), weight("s2", 0, 0)]);
+}

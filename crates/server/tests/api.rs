@@ -447,6 +447,21 @@ async fn standing_follows_what_is_saved() {
     assert_eq!(states().await, ["dropped", "check_again"]);
 }
 
+#[tokio::test]
+async fn asking_what_it_leans_on_changes_nothing() {
+    let app = app(Store::in_memory().unwrap()).await;
+    let at = small(&app).await;
+    let before = ok(&app, "GET", &format!("{at}/saved-run"), Value::Null).await;
+    let leaning = ok(&app, "GET", &format!("{at}/leaning"), Value::Null).await;
+    assert_eq!(leaning.as_array().unwrap().len(), 2);
+    assert_eq!(leaning[0]["falls"], json!([]), "each line has two sources");
+    let after = ok(&app, "GET", &format!("{at}/saved-run"), Value::Null).await;
+    assert_eq!(
+        (&before["report"], &before["log"]),
+        (&after["report"], &after["log"])
+    );
+}
+
 #[test]
 fn a_file_from_before_lines_could_be_dropped_still_opens() {
     let path = std::env::temp_dir().join(format!("tekmerion-old-{}.db", std::process::id()));

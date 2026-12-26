@@ -57,6 +57,16 @@ pub struct Standing {
     pub offer_suggestion: bool,
 }
 
+/// What one source holds up: the lines that would change without it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Leaning {
+    pub source: String,
+    /// Lines that would fall.
+    pub falls: Vec<String>,
+    /// Lines that would no longer stand, but would not fall either.
+    pub check: Vec<String>,
+}
+
 #[derive(PartialEq)]
 enum Backing {
     None,
@@ -76,6 +86,43 @@ impl Report {
             done.push(standing);
         }
         done
+    }
+
+    /// What the report leans on, the heaviest source first. Sources that change
+    /// as many lines are level, and stay in the report's own order.
+    ///
+    /// Each source is compared with itself in good health, so one that is
+    /// crossed out or retracted already still shows what rests on it. The
+    /// report itself doesn't change.
+    pub fn leaning(&self) -> Vec<Leaning> {
+        let mut trial = self.clone();
+        let mut all: Vec<Leaning> = Vec::with_capacity(self.sources.len());
+        for (n, source) in self.sources.iter().enumerate() {
+            trial.sources[n].notice = Notice::NoneFound;
+            trial.sources[n].crossed_out = false;
+            let with = trial.judge();
+            trial.sources[n].crossed_out = true;
+            let without = trial.judge();
+            trial.sources[n] = source.clone();
+
+            let (mut falls, mut check) = (Vec::new(), Vec::new());
+            for (before, after) in with.iter().zip(without) {
+                if before.state == after.state {
+                    continue;
+                }
+                match after.state {
+                    State::Falls => falls.push(after.line),
+                    _ => check.push(after.line),
+                }
+            }
+            all.push(Leaning {
+                source: source.id.clone(),
+                falls,
+                check,
+            });
+        }
+        all.sort_by_key(|l| std::cmp::Reverse(l.falls.len() + l.check.len()));
+        all
     }
 
     fn judge_line(&self, line: &Line, earlier: &[Standing]) -> Standing {

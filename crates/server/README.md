@@ -45,6 +45,7 @@ Every path below starts with `/api/reports`.
 | `GET /{report}/log` | |
 | `GET /{report}/saved-run`: the report and its log as one file | |
 | `GET /{report}/standing`: what stands, falls, needs a check or was never checked | |
+| `GET /{report}/leaning`: for each source, the lines that would fall or need a check without it. The heaviest source comes first | |
 | `POST /{report}/sources` | `title`, and if known `authors`, `year`, `doi`, `url` |
 | `PUT /{report}/sources/{id}/notice` | `notice`, `date` |
 | `PUT /{report}/sources/{id}/includes` | `includes`: sources this one already counts |
