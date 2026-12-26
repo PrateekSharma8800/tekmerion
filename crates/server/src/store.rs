@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -25,6 +25,7 @@ const STEPS: [&str; 7] = [
     include_str!("jobs.sql"),
     include_str!("news.sql"),
     include_str!("resets.sql"),
+    include_str!("space.sql"),
 ];
 
 #[derive(Debug)]
@@ -150,6 +151,11 @@ const MAX_LINES: usize = 1_000;
 const MAX_REFERENCES: usize = 300;
 /// One user's reports, so nobody can fill the disk for everyone.
 const MAX_REPORTS: i64 = 100;
+/// In bytes, for all of one user's reports: two of the longest drafts, or about
+/// 40 usual ones. Past it nothing new can be saved, but there is some more room
+/// for work on what they have.
+const MAX_SPACE: i64 = 5 * 1024 * 1024;
+const MORE_SPACE: i64 = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
@@ -222,6 +228,7 @@ impl Store {
             let report = Report::new(id, kind, title, &now(tx)?)?;
             insert_report(tx, &report, owner)?;
             log(tx, &report.id, who, "report_created", &report.id, &report)?;
+            fits(tx, &report.id, who, MAX_SPACE)?;
             Ok(report)
         })
     }
@@ -286,6 +293,7 @@ impl Store {
                 let line = report.add_line(line, Who::User.linked_by())?;
                 add(tx, &id, "line_added", &line)?;
             }
+            fits(tx, &id, Who::User, MAX_SPACE)?;
             Ok(report)
         })
     }
@@ -440,6 +448,7 @@ impl Store {
                 &report.id,
                 &run.saved_at,
             )?;
+            fits(tx, &report.id, who, MAX_SPACE)?;
             Ok(report)
         })
     }
@@ -531,6 +540,7 @@ impl Store {
             let item = change(&mut loaded, &now(tx)?)?;
             item.save(tx, report)?;
             log(tx, report, who, action, item.id(), &item)?;
+            fits(tx, report, who, MAX_SPACE + MORE_SPACE)?;
             Ok(item)
         })
     }
@@ -838,7 +848,36 @@ pub(crate) fn room_for_one(tx: &Transaction, owner: &User) -> Result<()> {
         let why = format!("you have {MAX_REPORTS} reports, which is the most. Delete one first");
         return Err(Problem::Invalid(why).into());
     }
+    if space(tx, &owner.id)? > MAX_SPACE {
+        return Err(no_space());
+    }
     Ok(())
+}
+
+/// Called after a change, in the same step, so one that doesn't fit is undone.
+/// Agents are never stopped: what they found must not get lost.
+fn fits(tx: &Transaction, report: &str, who: Who, most: i64) -> Result<()> {
+    if !matches!(who, Who::User) {
+        return Ok(());
+    }
+    let owner: Option<String> =
+        tx.query_row("SELECT owner FROM reports WHERE id = ?1", [report], |r| {
+            r.get(0)
+        })?;
+    match owner {
+        Some(owner) if space(tx, &owner)? > most => Err(no_space()),
+        _ => Ok(()),
+    }
+}
+
+fn space(tx: &Transaction, owner: &str) -> Result<i64> {
+    let sql = "SELECT coalesce(sum(size), 0) FROM reports WHERE owner = ?1";
+    Ok(tx.query_row(sql, [owner], |r| r.get(0))?)
+}
+
+fn no_space() -> Error {
+    let why = "your reports have no room for more. Delete one first";
+    Problem::Invalid(why.to_string()).into()
 }
 
 fn insert_report(tx: &Transaction, report: &Report, owner: Option<&User>) -> Result<()> {
