@@ -441,7 +441,7 @@ fn new_id(known: &HashMap<&str, String>, old: &str) -> Result<String, Error> {
 }
 
 /// A model can name the same thing twice, which the record refuses.
-fn unique(ids: &[String]) -> Vec<String> {
+pub(crate) fn unique(ids: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in ids {
         if !out.contains(id) {

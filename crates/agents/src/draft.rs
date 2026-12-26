@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use server::{Store as Record, User, Who};
 use tekmerion_core as core;
 
-use crate::publish::{cut, failed, save_source, verdict};
+use crate::publish::{cut, failed, save_source, unique, verdict};
 use crate::record::{Claim, Line, Source};
 use crate::writer::MAX_TEXT;
 use crate::{Error, Models, Tier, Transport, link, review};
@@ -59,6 +59,38 @@ struct Found {
     settled: Option<core::Verdict>,
 }
 
+/// Where each reference's paper is among the different papers, in order of first
+/// appearance. A paper listed twice is one source, so it can't count twice.
+pub fn same_papers(references: &[Reference]) -> Vec<usize> {
+    let mut seen: Vec<String> = Vec::new();
+    references
+        .iter()
+        .enumerate()
+        .map(|(n, reference)| {
+            let key = paper_key(reference).unwrap_or_else(|| format!("#{n}"));
+            seen.iter().position(|k| *k == key).unwrap_or_else(|| {
+                seen.push(key);
+                seen.len() - 1
+            })
+        })
+        .collect()
+}
+
+/// The DOI, however it was written, or else the link.
+fn paper_key(reference: &Reference) -> Option<String> {
+    let doi = reference.doi.as_deref().or_else(|| {
+        let url = reference.url.as_deref()?;
+        url.to_ascii_lowercase().contains("doi.org/").then_some(url)
+    });
+    if let Some(doi) = doi {
+        let doi = doi.trim().to_ascii_lowercase();
+        let bare = doi.split_once("doi.org/").map_or(&*doi, |(_, rest)| rest);
+        return Some(bare.strip_prefix("doi:").unwrap_or(bare).trim().to_string());
+    }
+    let url = reference.url.as_deref()?.trim().trim_end_matches('/');
+    (!url.is_empty()).then(|| url.to_string())
+}
+
 /// Checks the draft and saves the result as a report of kind `draft`, so that
 /// crossing out a source works as in a written report. Returns its id. The
 /// draft's own words are saved as they are and never changed.
@@ -94,16 +126,41 @@ pub async fn check_draft<T: Transport, P: Papers>(
         }
     }
 
+    // From here on each paper is one, however often the draft lists it.
+    let paper_of = same_papers(references);
+    let mut papers_cited: Vec<Reference> = Vec::new();
+    for (reference, &at) in references.iter().zip(&paper_of) {
+        match papers_cited.get_mut(at) {
+            Some(first) => {
+                first.doi = first.doi.take().or_else(|| reference.doi.clone());
+                first.url = first.url.take().or_else(|| reference.url.clone());
+            }
+            None => papers_cited.push(reference.clone()),
+        }
+    }
+    let lines: Vec<DraftLine> = lines
+        .iter()
+        .map(|line| {
+            let mut cites: Vec<usize> = line.cites.iter().map(|&c| paper_of[c]).collect();
+            cites.sort_unstable();
+            cites.dedup();
+            DraftLine {
+                text: line.text.clone(),
+                cites,
+            }
+        })
+        .collect();
+
     let mut sources = Vec::new();
     let mut found = Vec::new();
-    for (source, reference) in references.iter().enumerate() {
+    for (source, reference) in papers_cited.iter().enumerate() {
         let notice = papers.notice(reference).await;
         let citing: Vec<usize> = (0..lines.len())
             .filter(|&n| lines[n].cites.contains(&source))
             .collect();
         let mut problem = None;
         if !citing.is_empty() {
-            match quotes(models, papers, reference, lines, &citing).await? {
+            match quotes(models, papers, reference, &lines, &citing).await? {
                 Ok(quotes) => {
                     for (line, (quote, settled)) in citing.into_iter().zip(quotes) {
                         found.push(Found {
@@ -234,11 +291,14 @@ async fn quotes<T: Transport, P: Papers>(
             Some(q) if q.chars().count() <= MAX_TEXT && papers.holds(&part, q) => {
                 (q.to_string(), None)
             }
-            // The model skipped the line, or only part of the paper was read,
-            // so "there is none" would be a guess.
-            None => (String::new(), Some(core::Verdict::Unclear)),
-            Some(_) if !whole => (String::new(), Some(core::Verdict::Unclear)),
-            Some(_) => (String::new(), Some(core::Verdict::NotSupported)),
+            // "There is none" is said only when the model says so itself, having
+            // read all of the paper.
+            Some(q) if q.trim().is_empty() && whole => {
+                (String::new(), Some(core::Verdict::NotSupported))
+            }
+            // It skipped the line, read only part, or gave words we could not
+            // match. Anything more would be a guess.
+            _ => (String::new(), Some(core::Verdict::Unclear)),
         })
         .collect()))
 }
@@ -283,26 +343,19 @@ impl Checked<'_> {
             claims[found.line].push(id.clone());
 
             let checked = format!("l{}r{}", found.line, found.source);
-            let review = match found.settled {
-                Some(verdict) => Some((verdict, None)),
-                None => self
-                    .claims
-                    .iter()
-                    .find(|c| c.id == checked)
-                    .and_then(|c| c.review.as_ref())
-                    .map(|r| (verdict(r.verdict), r.origin.as_deref())),
-            };
+            let review = found.settled.or_else(|| {
+                let claim = self.claims.iter().find(|c| c.id == checked)?;
+                Some(verdict(claim.review.as_ref()?.verdict))
+            });
             // Left out when the Skeptic skipped it, so it shows as not checked.
-            let Some((verdict, origin)) = review else {
+            let Some(verdict) = review else {
                 continue;
             };
-            let origin = origin.and_then(|o| {
-                let at = self.sources.iter().position(|s| s.id == o)?;
-                Some(sources[at].clone())
-            });
             let review = core::Review {
                 verdict,
-                origin,
+                // The Skeptic sees the same line for every source here, so it
+                // can't tell which paper said it first.
+                origin: None,
                 // Claims here are the draft's own lines, not what a paper says,
                 // so one can't be counted against another.
                 disputed_by: Vec::new(),
@@ -317,8 +370,7 @@ impl Checked<'_> {
             let new = core::NewLine {
                 text: line.text.clone(),
                 claims,
-                rests_on: line
-                    .rests_on
+                rests_on: unique(&line.rests_on)
                     .iter()
                     .filter_map(|id| lines.get(id.as_str()).cloned())
                     .collect(),

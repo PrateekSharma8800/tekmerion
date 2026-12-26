@@ -26,7 +26,7 @@ Stuck for more than an hour? Write what you tried in the issue and tag someone.
 | `crates/agents/` | Vaibhav | Model calls, agent loop, Planner, Skeptic, Analyst, Writer |
 | `crates/search/` | Atharva | Discovery, Extractor, retraction check, reading drafts |
 | `web/` | Prateek | Start screen, report screen, approvals, live agent view |
-| `prototype/` | Piyush | The page behind the QR code |
+| `prototype/` | Piyush | The first version of the page. The QR code opens the website |
 
 Folders appear with their first pull request. Stay in your own folder where you can. If you need a change in someone else's, ask in their issue first.
 
