@@ -99,21 +99,25 @@ fn reads_docx_draft_with_footnotes_and_refs() {
   <w:body>
     <w:p><w:r><w:t>AI tutors improve learning [1].</w:t></w:r></w:p>
     <w:p><w:r><w:t>Plain chatbots can harm exam scores [2].</w:t></w:r></w:p>
+    <w:p><w:r><w:t>References</w:t></w:r></w:p>
+    <w:p><w:r><w:t>[1] Kestin et al. (2025). https://doi.org/10.1038/s41598-025-97652-6</w:t></w:r></w:p>
+    <w:p><w:r><w:t>[2] Bastani et al. (2025). https://doi.org/10.1073/pnas.2422633122</w:t></w:r></w:p>
   </w:body>
 </w:document>"#;
     let footnotes_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:footnote w:type="separator"><w:p><w:r><w:t>---</w:t></w:r></w:p></w:footnote>
-  <w:footnote w:id="1"><w:p><w:r><w:t>References</w:t></w:r></w:p><w:p><w:r><w:t>[1] Kestin et al. (2025). https://doi.org/10.1038/s41598-025-97652-6</w:t></w:r></w:p><w:p><w:r><w:t>[2] Bastani et al. (2025). https://doi.org/10.1073/pnas.2422633122</w:t></w:r></w:p></w:footnote>
+  <w:footnote w:id="1"><w:p><w:r><w:t>See also [1].</w:t></w:r></w:p></w:footnote>
 </w:footnotes>"#;
     let docx = build_zip(&[
         ("word/document.xml", doc_xml, true),
         ("word/footnotes.xml", footnotes_xml, true),
     ]);
     let draft = read_draft_bytes(".docx", &docx).unwrap();
-    assert_eq!(draft.lines.len(), 2);
+    assert_eq!(draft.lines.len(), 3);
     assert_eq!(draft.lines[0].cites, vec![1]);
     assert_eq!(draft.lines[1].cites, vec![2]);
+    assert_eq!(draft.lines[2].cites, vec![1]);
     assert_eq!(draft.refs.len(), 2);
     assert_eq!(draft.refs[0].dois, vec!["10.1038/s41598-025-97652-6"]);
     assert_eq!(draft.refs[1].dois, vec!["10.1073/pnas.2422633122"]);
@@ -164,4 +168,74 @@ fn rejects_oversized_empty_and_corrupt_files_with_clear_messages() {
 
     let big = vec![b'a'; MAX_DRAFT_BYTES + 1];
     assert!(read_pdf_draft(&big).unwrap_err().contains("too large"));
+}
+
+#[test]
+fn author_year_never_guesses_and_tracks_unmatched() {
+    let text = "\
+Only Wang and Li (Wang and Li, 2025) is cited, plus an unknown paper (Smith, 2019), an ambiguous one (Wang, 2025), and a particle name (de Vries, 2020).
+
+References
+Wang and Fan (2025). First study. https://doi.org/10.1000/wf
+Wang, Z. (2025). Second study. https://doi.org/10.1000/wz
+de Vries, M. (2020). Third study. https://doi.org/10.1000/dv";
+    let draft = parse_draft(text);
+    assert_eq!(draft.lines[0].cites, vec![3]);
+    assert!(
+        draft.lines[0]
+            .unmatched
+            .iter()
+            .any(|u| u.contains("Wang and Li"))
+    );
+    assert!(draft.lines[0].unmatched.iter().any(|u| u.contains("Smith")));
+    assert!(
+        draft.lines[0]
+            .unmatched
+            .iter()
+            .any(|u| u.contains("Wang, 2025"))
+    );
+}
+
+#[test]
+fn docx_skips_deltext_reads_superscripts_and_isolates_footnotes() {
+    let doc_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>Scores rose.</w:t></w:r>
+      <w:del><w:r><w:delText>[1]</w:delText></w:r></w:del>
+      <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r>
+    </w:p>
+    <w:p><w:r><w:t>References</w:t></w:r></w:p>
+    <w:p><w:r><w:t>[1] Old study. https://doi.org/10.1000/old</w:t></w:r></w:p>
+    <w:p><w:r><w:t>[2] New study. https://doi.org/10.1000/new</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+    let footnotes_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>See also Wang, 10.1000/retracted [1].</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#;
+    let docx = build_zip(&[
+        ("word/document.xml", doc_xml, true),
+        ("word/footnotes.xml", footnotes_xml, true),
+    ]);
+    let draft = read_draft_bytes("docx", &docx).unwrap();
+    assert_eq!(draft.lines[0].cites, vec![2]);
+    assert_eq!(draft.refs.len(), 2);
+    assert_eq!(draft.refs[1].dois, vec!["10.1000/new"]);
+    assert_eq!(draft.lines[1].cites, vec![1]);
+}
+
+#[test]
+fn wrapped_reference_with_year_on_second_line_stays_one_entry() {
+    let text = "\
+AI tutoring works (Kestin, 2025).
+
+References
+Kestin, G. (2025). AI tutoring outperforms
+active learning. Scientific Reports, June 2025. https://doi.org/10.1038/s41598-025-97652-6";
+    let draft = parse_draft(text);
+    assert_eq!(draft.refs.len(), 1);
+    assert_eq!(draft.refs[0].dois, vec!["10.1038/s41598-025-97652-6"]);
+    assert_eq!(draft.lines[0].cites, vec![1]);
 }

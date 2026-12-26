@@ -6,7 +6,7 @@ use std::io::Read;
 use flate2::read::DeflateDecoder;
 use roxmltree::Document;
 
-use crate::draft::{Draft, parse_draft};
+use crate::draft::{Draft, parse_draft, parse_draft_with_notes};
 
 /// Maximum accepted draft file size (10 MB).
 pub const MAX_DRAFT_BYTES: usize = 10 * 1024 * 1024;
@@ -52,20 +52,20 @@ pub fn read_docx_draft(bytes: &[u8]) -> Result<Draft, String> {
     }
     let doc_xml = read_zip_entry(bytes, "word/document.xml")?
         .ok_or_else(|| "the Word document is missing word/document.xml".to_string())?;
-    let mut parts = vec![extract_word_xml(&doc_xml, false)?];
+    let doc_text = extract_word_xml(&doc_xml, false)?;
+    let mut notes = Vec::new();
     for extra in ["word/footnotes.xml", "word/endnotes.xml"] {
         if let Some(xml) = read_zip_entry(bytes, extra)? {
-            let notes = extract_word_xml(&xml, true)?;
-            if !notes.trim().is_empty() {
-                parts.push(notes);
+            let note = extract_word_xml(&xml, true)?;
+            if !note.trim().is_empty() {
+                notes.push(note);
             }
         }
     }
-    let combined = parts.join("\n\n");
-    if combined.trim().is_empty() {
+    if doc_text.trim().is_empty() && notes.is_empty() {
         return Err("the Word document holds no readable text".into());
     }
-    Ok(parse_draft(&combined))
+    Ok(parse_draft_with_notes(&doc_text, &notes))
 }
 
 fn check_size(bytes: &[u8]) -> Result<(), String> {
@@ -82,6 +82,25 @@ fn check_size(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn to_superscript(s: &str) -> String {
+    const SUPER: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    s.chars()
+        .map(|c| match c {
+            '0'..='9' => SUPER[(c as u8 - b'0') as usize],
+            '-' | '–' => '⁻',
+            _ => c,
+        })
+        .collect()
+}
+
+fn is_superscript_run(run: roxmltree::Node<'_, '_>) -> bool {
+    run.children()
+        .find(|c| c.tag_name().name() == "rPr")
+        .and_then(|rpr| rpr.children().find(|c| c.tag_name().name() == "vertAlign"))
+        .and_then(|va| va.attributes().find(|a| a.name() == "val"))
+        .is_some_and(|a| a.value() == "superscript")
+}
+
 fn extract_word_xml(xml_bytes: &[u8], skip_separators: bool) -> Result<String, String> {
     let xml = std::str::from_utf8(xml_bytes)
         .map_err(|_| "the Word document XML is not valid UTF-8".to_string())?;
@@ -90,45 +109,53 @@ fn extract_word_xml(xml_bytes: &[u8], skip_separators: bool) -> Result<String, S
 
     let mut paragraphs = Vec::new();
     for node in doc.descendants() {
-        if skip_separators && matches!(node.tag_name().name(), "footnote" | "endnote") {
-            let kind = node
-                .attributes()
-                .find(|a| a.name() == "type")
-                .map(|a| a.value());
-            if matches!(kind, Some("separator" | "continuationSeparator")) {
-                continue;
-            }
+        if node.tag_name().name() != "p" {
+            continue;
         }
-        if node.tag_name().name() == "p" {
-            if skip_separators
-                && node.ancestors().any(|a| {
-                    matches!(a.tag_name().name(), "footnote" | "endnote")
-                        && a.attributes()
-                            .find(|attr| attr.name() == "type")
-                            .is_some_and(|attr| {
-                                matches!(attr.value(), "separator" | "continuationSeparator")
-                            })
-                })
-            {
+        if node.ancestors().any(|a| a.tag_name().name() == "Fallback") {
+            continue;
+        }
+        if skip_separators
+            && node.ancestors().any(|a| {
+                matches!(a.tag_name().name(), "footnote" | "endnote")
+                    && a.attributes()
+                        .find(|attr| attr.name() == "type")
+                        .is_some_and(|attr| {
+                            matches!(attr.value(), "separator" | "continuationSeparator")
+                        })
+            })
+        {
+            continue;
+        }
+        let mut line = String::new();
+        for child in node.descendants() {
+            // Skip content inside nested paragraphs (e.g. text boxes) so it is only read once.
+            if child.ancestors().find(|a| a.tag_name().name() == "p") != Some(node) {
                 continue;
             }
-            let mut line = String::new();
-            for child in node.descendants() {
-                match child.tag_name().name() {
-                    "t" | "delText" => {
-                        if let Some(t) = child.text() {
-                            line.push_str(t);
+            if child.tag_name().name() == "r" {
+                let sup = is_superscript_run(child);
+                for elem in child.children() {
+                    match elem.tag_name().name() {
+                        "t" => {
+                            if let Some(t) = elem.text() {
+                                if sup {
+                                    line.push_str(&to_superscript(t));
+                                } else {
+                                    line.push_str(t);
+                                }
+                            }
                         }
+                        "tab" => line.push(' '),
+                        "br" | "cr" => line.push('\n'),
+                        _ => {}
                     }
-                    "tab" => line.push(' '),
-                    "br" | "cr" => line.push('\n'),
-                    _ => {}
                 }
             }
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                paragraphs.push(trimmed.to_string());
-            }
+        }
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            paragraphs.push(trimmed.to_string());
         }
     }
     Ok(paragraphs.join("\n"))
