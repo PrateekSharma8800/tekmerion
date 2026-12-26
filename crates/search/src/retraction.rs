@@ -108,6 +108,68 @@ impl Crossref {
         found
     }
 
+    /// Fetches Crossref `message` objects for up to `MANY` DOIs per search
+    /// request (with `select`), falling back to single-DOI requests for any
+    /// missing or unfilterable DOIs. Reuses [`Self::ask`] for rate limiting
+    /// and 429/5xx retries.
+    pub(crate) async fn fetch_works(
+        &self,
+        http: &impl Fetch,
+        dois: &[String],
+        select: &str,
+    ) -> HashMap<String, Result<Value, Why>> {
+        let mut out: HashMap<String, Result<Value, Why>> = HashMap::new();
+        let plain = |d: &&String| {
+            d.len() <= MAX_IN_MANY && !d.contains(|c: char| c == ',' || c.is_whitespace())
+        };
+        let mut unique: Vec<String> = Vec::new();
+        for d in dois {
+            let low = d.to_lowercase();
+            if !unique.contains(&low) {
+                unique.push(low);
+            }
+        }
+        let together: Vec<&String> = unique.iter().filter(plain).collect();
+        for some in together.chunks(MANY).filter(|some| some.len() >= FEW) {
+            let asked: Vec<String> = some.iter().map(|d| format!("doi:{}", encode(d))).collect();
+            let url = format!(
+                "https://api.crossref.org/works?rows={MANY}&select={select}&filter={}",
+                asked.join(",")
+            );
+            match self.ask(http, &url, SEARCH_GAP).await {
+                Ok(body) => {
+                    let reply: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    for work in reply["message"]["items"].as_array().into_iter().flatten() {
+                        if let Some(doi) = work["DOI"].as_str() {
+                            out.insert(doi.to_lowercase(), Ok(work.clone()));
+                        }
+                    }
+                }
+                Err(why @ Why::Unreachable) => {
+                    for d in some {
+                        out.insert((*d).clone(), Err(why));
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        for doi in &unique {
+            if out.contains_key(doi) {
+                continue;
+            }
+            let url = format!("https://api.crossref.org/works/{}", encode(doi));
+            let res = match self.ask(http, &url, GAP).await {
+                Ok(body) => match serde_json::from_slice::<Value>(&body) {
+                    Ok(reply) if reply["message"].is_object() => Ok(reply["message"].clone()),
+                    _ => Err(Why::BadReply),
+                },
+                Err(why) => Err(why),
+            };
+            out.insert(doi.clone(), res);
+        }
+        out
+    }
+
     /// Waits for its turn, and tries again when Crossref is busy.
     async fn ask(&self, http: &impl Fetch, url: &str, gap: Duration) -> Result<Vec<u8>, Why> {
         let mut next = self.next.lock().await;

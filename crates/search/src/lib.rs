@@ -5,6 +5,7 @@ mod discovery;
 mod draft;
 mod extract;
 mod http;
+mod includes;
 mod library;
 mod openalex;
 mod paper;
@@ -19,6 +20,9 @@ pub use draft::{
 };
 pub use extract::extract;
 pub use http::{Fetch, Page, Web};
+pub use includes::{
+    IncludeSuggestion, IncludesCheck, ReportPaper, UncheckedInclude, find_includes, is_review,
+};
 pub use library::{Library, Opened};
 pub use paper::{Kind, Paper};
 pub use quote::Text;
