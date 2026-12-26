@@ -255,6 +255,10 @@ impl Store {
                 return Err(Problem::Invalid(why).into());
             }
         }
+        if new.other_dois.len() > 2 * MAX_REFERENCES {
+            let why = format!("a draft can have at most {} other DOIs", 2 * MAX_REFERENCES);
+            return Err(Problem::Invalid(why).into());
+        }
         self.write(|tx| {
             let id = uuid::Uuid::new_v4().to_string();
             let now = now(tx)?;
@@ -272,6 +276,39 @@ impl Store {
                 let source = report.add_source(reference)?;
                 add(tx, &id, "source_added", &source)?;
                 sources.push(source.id);
+            }
+            // The user wrote the draft, but a program read what it cites.
+            let reader = Who::Agent("Draft reader");
+            for other in new.other_dois {
+                let missing =
+                    || Problem::Invalid("a DOI is for a reference that isn't there".into());
+                let paper = sources.get(other.reference).ok_or_else(missing)?;
+                let second = match report.with_doi(&other.doi) {
+                    Some(same) => same.id.clone(),
+                    None => {
+                        let title = report.sources.iter().find(|s| s.id == *paper);
+                        let source = report.add_source(NewSource {
+                            title: title.ok_or_else(missing)?.title.clone(),
+                            doi: Some(other.doi),
+                            ..NewSource::default()
+                        })?;
+                        add(tx, &id, "source_added", &source)?;
+                        source.id
+                    }
+                };
+                // One paper under two DOIs, so neither is proof next to the other.
+                for (one, two) in [(paper, &second), (&second, paper)] {
+                    let mut includes = match report.sources.iter().find(|s| s.id == *one) {
+                        Some(source) if one != two => source.includes.clone(),
+                        _ => continue,
+                    };
+                    if !includes.contains(two) {
+                        includes.push(two.clone());
+                        let source = report.set_includes(one, includes)?;
+                        source.save(tx, &id)?;
+                        log(tx, &id, reader, "includes_set", &source.id, &source)?;
+                    }
+                }
             }
             for line in new.lines {
                 let mut cited: Vec<&String> = Vec::new();
@@ -299,9 +336,7 @@ impl Store {
                     claims,
                     rests_on: Vec::new(),
                 };
-                // The user wrote the line, but a program read which papers it
-                // cites. So the agents may still add what it rests on.
-                let reader = Who::Agent("Draft reader");
+                // An agent's link, so the agents may still add what it rests on.
                 let line = report.add_line(line, reader.linked_by())?;
                 line.save(tx, &id)?;
                 log(tx, &id, reader, "line_added", &line.id, &line)?;

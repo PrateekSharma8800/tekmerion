@@ -414,6 +414,7 @@ fn a_user_has_a_limit_on_space() {
             title: "A".into(),
             ..NewSource::default()
         }],
+        ..NewDraft::default()
     };
     let small = NewDraft {
         lines: draft().lines[..1].to_vec(),

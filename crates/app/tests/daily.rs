@@ -376,6 +376,50 @@ async fn a_pasted_draft_is_saved_and_its_papers_are_looked_up() {
     assert!(store.open_run_for(&user, &file, Who::User).is_ok());
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_text_of_a_draft_is_enough_and_both_dois_of_a_paper_are_looked_up() {
+    let (store, _, router, web) = program();
+    web.set("10.1000/new", "clear");
+    web.set("10.1000/preprint", "retraction");
+    web.set("10.1000/good", "clear");
+    let user = store.sign_up("me@test.in", "a long password").unwrap();
+    let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+    let text = "It helps [1]. It helps a lot [1, 2]. Some disagree [9]. Time is short.\n\n\
+        References\n[1] Bad. 10.1000/new (preprint: 10.1000/preprint)\n[2] Good. 10.1000/good";
+    let body = json!({ "title": "Chapter 2", "text": text }).to_string();
+    let path = "/api/drafts/text";
+    let (status, _) = send(&router, "POST", path, "", &body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, reply) = send(&router, "POST", path, &cookie, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    let id = reply["id"].as_str().unwrap();
+
+    let waiting = || {
+        let sources = store.get(id).unwrap().sources;
+        let open = |s: &tekmerion_core::Source| s.doi.is_some() && s.notice == Notice::NotChecked;
+        sources.iter().any(open)
+    };
+    while waiting() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    let report = store.get(id).unwrap();
+    assert_eq!(report.sources[2].title, "Reference 9 is not in the list");
+    assert_eq!(report.sources[3].notice, Notice::Retracted);
+    let states: Vec<_> = report.judge().iter().map(|s| s.state).collect();
+    let unsure = State::NotChecked;
+    // Only the preprint was retracted, and the first line still needs a look.
+    assert_eq!(states, [State::CheckAgain, unsure, unsure, State::NoSource]);
+    // Its file follows the rules, so it opens again.
+    let file = store.save_run(id).unwrap();
+    assert!(store.open_run_for(&user, &file, Who::User).is_ok());
+
+    let body = json!({ "title": "T", "text": "Nothing is cited here." }).to_string();
+    let (status, reply) = send(&router, "POST", path, &cookie, &body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(reply.contains("such as [1]"), "{reply}");
+}
+
 #[tokio::test]
 async fn a_bad_draft_saves_nothing() {
     let (store, _, router, _) = program();
@@ -390,6 +434,13 @@ async fn a_bad_draft_saves_nothing() {
         (json!(vec![json!({ "text": "x" }); 1001]), one),
     ] {
         let body = json!({ "title": "T", "lines": lines, "references": references });
+        let (status, _) = send(&router, "POST", "/api/drafts", &cookie, &body.to_string()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let other = |n: usize| json!({ "reference": n, "doi": "10.1/x" });
+    for others in [vec![other(1)], vec![other(0); 601]] {
+        let body = json!({ "title": "T", "lines": [{ "text": "A line." }],
+            "references": [{ "title": "A" }], "other_dois": others });
         let (status, _) = send(&router, "POST", "/api/drafts", &cookie, &body.to_string()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
