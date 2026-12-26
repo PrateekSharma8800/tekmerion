@@ -12,6 +12,7 @@ mod run;
 mod skeptic;
 mod store;
 mod team;
+mod testset;
 mod transport;
 mod writer;
 
@@ -30,6 +31,9 @@ pub use run::{Run, Stage, State, Steps, advance};
 pub use skeptic::review;
 pub use store::Store;
 pub use team::{Search, Team};
+pub use testset::{
+    Answer, Tally, TestDraft, TestResult, abstract_of, compare, read_answers, read_drafts,
+};
 pub use transport::{Http, Reply, Transport};
 pub use writer::{usable, write};
 
