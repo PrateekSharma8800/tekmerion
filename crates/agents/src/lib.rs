@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 pub use analyst::{Score, correct, link, score, sources_of};
-pub use draft::{DraftLine, Papers, Reference, check_draft};
+pub use draft::{DraftLine, Papers, Reference, check_draft, same_papers};
 pub use limit::{Limiter, Limits};
 pub use planner::plan;
 pub use publish::{Proof, find_proof, publish, publish_for, suggest_repairs};

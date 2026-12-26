@@ -132,7 +132,7 @@ async fn an_invented_quote_is_not_kept() {
     let report = record.get(&out.unwrap()).unwrap();
     assert_eq!(report.claims[0].quote, "");
     let verdict = report.claims[0].review.as_ref().unwrap().verdict;
-    assert_eq!(verdict, Verdict::NotSupported);
+    assert_eq!(verdict, Verdict::Unclear);
     assert_ne!(report.judge()[0].state, State::Stands);
 }
 
@@ -185,4 +185,68 @@ async fn a_bad_draft_is_refused_before_anything_is_sent() {
         assert!(out.is_err());
         assert!(record.list().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_paper_listed_twice_is_one_source() {
+    let lines = [line("Tests help memory.", &[0, 1])];
+    let mut first = reference("A", Some("tests_help_memory"));
+    let mut again = first.clone();
+    first.doi = Some("10.1000/ab".into());
+    again.doi = Some("https://doi.org/10.1000/AB".into());
+    let replies = vec![
+        quoted(0, "tests_help_memory"),
+        json!({ "answers": [{ "n": 0, "answer": { "verdict": "supported" } }] }),
+    ];
+    let (record, out) = check(replies, &lines, &[first, again]).await;
+    let id = out.unwrap();
+    let report = record.get(&id).unwrap();
+    assert_eq!((report.sources.len(), report.claims.len()), (1, 1));
+    let source = report.sources[0].id.clone();
+    record
+        .cross_out(&id, &source, true, server::Who::User)
+        .unwrap();
+    assert_eq!(record.get(&id).unwrap().judge()[0].state, State::Falls);
+}
+
+#[tokio::test]
+async fn only_an_empty_quote_says_the_paper_does_not_have_it() {
+    let lines = [line("Tests help memory.", &[0])];
+    let references = [reference("A", Some("sleep_matters"))];
+    let (record, out) = check(vec![quoted(0, "")], &lines, &references).await;
+    let report = record.get(&out.unwrap()).unwrap();
+    let verdict = report.claims[0].review.as_ref().unwrap().verdict;
+    assert_eq!(verdict, Verdict::NotSupported);
+}
+
+#[tokio::test]
+async fn a_link_named_twice_does_not_lose_the_check() {
+    let lines = [line("Tests help memory.", &[]), line("So test often.", &[])];
+    let replies = vec![json!({ "links": [{ "id": "l1", "rests_on": ["l0", "l0"] }] })];
+    let (record, out) = check(replies, &lines, &[]).await;
+    let report = record.get(&out.unwrap()).unwrap();
+    assert_eq!(report.lines[1].rests_on.len(), 1);
+}
+
+#[tokio::test]
+async fn no_origin_is_saved_for_a_draft() {
+    let lines = [line("Tests help memory.", &[0, 1])];
+    let references = [
+        reference("A", Some("tests_help_memory")),
+        reference("B", Some("memory_is_helped")),
+    ];
+    let supported = json!({ "verdict": "supported", "origin": "r0" });
+    let replies = vec![
+        quoted(0, "tests_help_memory"),
+        quoted(0, "memory_is_helped"),
+        json!({ "answers": [{ "n": 0, "answer": supported }, { "n": 1, "answer": supported }] }),
+    ];
+    let (record, out) = check(replies, &lines, &references).await;
+    let id = out.unwrap();
+    let report = record.get(&id).unwrap();
+    let source = report.sources[0].id.clone();
+    record
+        .cross_out(&id, &source, true, server::Who::User)
+        .unwrap();
+    assert_eq!(record.get(&id).unwrap().judge()[0].state, State::Stands);
 }
