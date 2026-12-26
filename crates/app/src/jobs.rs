@@ -7,8 +7,8 @@ use agents::{
     Error, Models, Run, State, Team, Tier, Transport, advance, find_proof, plan, publish_for,
 };
 use search::{Discovery, Fetch, Researcher};
-use server::{Job, JobKind, JobState, Store, User, run as blocking};
-use tekmerion_core::{Kind, Notice, Problem};
+use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
+use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
@@ -79,6 +79,35 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
     /// Asks Crossref about one paper again.
     pub async fn check(&self, doi: &str) -> Notice {
         self.team.search.check(doi).await
+    }
+
+    /// Saves a pasted draft, and then looks its papers up in Crossref. That goes
+    /// on after the answer. What it doesn't reach is done by the daily check.
+    pub async fn save_draft(self: &Arc<Self>, user: User, new: NewDraft) -> server::Result<Report> {
+        let save = move |s: Store| s.save_draft(&user, new);
+        let report = blocking(self.store.clone(), save).await?;
+        let (jobs, id) = (self.clone(), report.id.clone());
+        let papers: Vec<(String, String)> = report
+            .sources
+            .iter()
+            .filter_map(|s| Some((s.id.clone(), s.doi.clone()?)))
+            .collect();
+        tokio::spawn(async move {
+            for (source, doi) in papers {
+                let found = jobs.check(&doi).await;
+                if found == Notice::NotChecked {
+                    continue;
+                }
+                let id = id.clone();
+                let save = move |s: Store| {
+                    s.set_notice(&id, &source, found, None, Who::Agent("Retraction check"))
+                };
+                if blocking(jobs.store.clone(), save).await.is_err() {
+                    return; // deleted while we asked
+                }
+            }
+        });
+        Ok(report)
     }
 
     /// Carries on with what was going when the program stopped.

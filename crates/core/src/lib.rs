@@ -170,6 +170,25 @@ pub struct NewLine {
     pub rests_on: Vec<String>,
 }
 
+/// A draft as its reader found it: what each line cites, and nothing about
+/// whether the papers say so.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewDraft {
+    pub title: String,
+    pub lines: Vec<CitedLine>,
+    pub references: Vec<NewSource>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CitedLine {
+    pub text: String,
+    /// Places in `references`, from 0.
+    #[serde(default)]
+    pub cites: Vec<usize>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Links {
@@ -212,6 +231,12 @@ impl Report {
             claims: Vec::new(),
             lines: Vec::new(),
         })
+    }
+
+    /// The source with this DOI, however it is written.
+    pub fn with_doi(&self, doi: &str) -> Option<&Source> {
+        let doi = tidy_doi(doi).ok()?;
+        self.sources.iter().find(|s| s.doi.as_ref() == Some(&doi))
     }
 
     pub fn add_source(&mut self, new: NewSource) -> Result<Source, Problem> {

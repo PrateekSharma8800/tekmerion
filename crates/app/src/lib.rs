@@ -18,6 +18,7 @@ use axum::{Extension, Json, Router};
 use search::Fetch;
 use serde::{Deserialize, Serialize};
 use server::{Body, Job, News, Result, Store, User, run as blocking};
+use tekmerion_core::{NewDraft, Report};
 
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters};
@@ -37,6 +38,7 @@ where
         .route("/api/runs/{run}/resume", post(resume::<T, H>))
         .route("/api/runs/{run}/search-again", post(search_again::<T, H>))
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
+        .route("/api/drafts", post(save_draft::<T, H>))
         .with_state(jobs)
         .merge(
             Router::new()
@@ -78,6 +80,18 @@ struct Plan {
 
 fn started(job: Job) -> Started {
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+async fn save_draft<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    Body(new): Body<NewDraft>,
+) -> Result<(StatusCode, Json<Report>)>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    Ok((StatusCode::CREATED, Json(jobs.save_draft(me, new).await?)))
 }
 
 async fn list<T, H>(State(jobs): App<T, H>, Extension(me): Me) -> Result<Json<Vec<Job>>>

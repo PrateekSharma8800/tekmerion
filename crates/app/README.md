@@ -47,6 +47,23 @@ A paper that was found but not used stays in the report, with no claims. The rea
 - `TEKMERION_ALERT_URL` is a Slack or Discord webhook that hears about failures. The log and the alerts hold fixed words and a job's id, never a user's text or a key.
 - `TEKMERION_WRITER=flash` writes with the better model, which has 20 free requests a day.
 
+## Saving a draft
+
+`POST /api/drafts` saves a pasted draft as a report, without any AI. It needs a session.
+
+```json
+{
+  "title": "Chapter 2",
+  "lines": [{ "text": "AI tutors can help students learn [1, 2].", "cites": [0, 1] }],
+  "references": [{ "title": "Kestin et al. (2025)", "doi": "10.1038/s41598-025-97652-6" }, { "title": "A book" }]
+}
+```
+
+- `cites` are places in `references`, from 0. Two references with one DOI become one source.
+- The lines start as `not_checked`, because nobody has looked whether the papers say so. A line that cites nothing is `no_source`.
+- The papers are looked up in Crossref right after the answer, and then once a day like any other report.
+- Up to 1,000 lines and 300 references. If one thing in it is wrong, nothing is saved.
+
 ## Checking again after a report is done
 
 Once a day every paper with a DOI, in every saved report, is looked up in Crossref again. What it finds goes into the report, so the lines change as they do after any retraction. If Crossref can't be reached at all, it tries again every hour.
