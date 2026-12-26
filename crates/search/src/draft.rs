@@ -758,12 +758,14 @@ pub fn parse_draft(text: &str) -> Draft {
 }
 
 fn is_numbered_list(refs: &[DraftRef], refs_text: &str) -> bool {
+    // There can be a heading above the first number, but not a reference. A
+    // number after one is the end of a page range that wrapped.
     !refs.is_empty()
         && refs_text
             .lines()
             .map(str::trim)
-            .find(|l| !l.is_empty())
-            .and_then(match_ref_prefix)
+            .take_while(|row| reference_start(row).is_none())
+            .find_map(match_ref_prefix)
             .is_some_and(|(_, n, _)| n <= 3)
 }
 
@@ -862,7 +864,7 @@ fn reference_start(row: &str) -> Option<(String, String, String)> {
 
 fn broken_doi_end(text: &str) -> bool {
     static BROKEN_DOI_END_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"10\.\d{4,9}/\S*[-/_]$").unwrap());
+        LazyLock::new(|| Regex::new(r"10\.\d{4,9}/(?:\S*[-/_])?$").unwrap());
     BROKEN_DOI_END_RE.is_match(text)
 }
 

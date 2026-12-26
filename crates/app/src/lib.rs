@@ -5,6 +5,7 @@ mod alerts;
 mod check;
 mod daily;
 mod draft;
+mod file;
 mod jobs;
 mod limits;
 mod mail;
@@ -12,19 +13,21 @@ mod mail;
 use std::sync::Arc;
 
 use agents::{Run, Transport};
-use axum::extract::{Path, Query, State};
+use axum::extract::multipart::MultipartError;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Html;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use search::Fetch;
+use search::{Fetch, MAX_DRAFT_BYTES};
 use serde::{Deserialize, Serialize};
 use server::{Body, Error, Job, News, Result, Store, User, run as blocking};
-use tekmerion_core::{NewDraft, Report};
+use tekmerion_core::{NewDraft, Problem, Report};
 use tokio::sync::mpsc::Sender;
 
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
+pub use file::{MAX_FILE_MEMORY, READ_FILE, read_file};
 pub use jobs::{Included, Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
@@ -53,6 +56,11 @@ where
         .route("/api/reports/{report}/included", get(included::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
         .route("/api/drafts/text", post(save_text::<T, H>))
+        .route(
+            "/api/drafts/file",
+            // Some room for the other fields.
+            post(save_file::<T, H>).layer(DefaultBodyLimit::max(MAX_DRAFT_BYTES + 10_000)),
+        )
         .with_state(jobs)
         .merge(
             Router::new()
@@ -197,6 +205,50 @@ where
         StatusCode::CREATED,
         Json(jobs.save_draft(me, read.await?).await?),
     ))
+}
+
+/// A form with the fields `file`, and if the user wants `title` and `replaces`.
+async fn save_file<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    mut form: Multipart,
+) -> Result<(StatusCode, Json<Report>)>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    let too_large = || Problem::Invalid("the file is larger than 10 MB".into());
+    let bad = |e: MultipartError| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return too_large();
+        }
+        Problem::Invalid("the form could not be read".into())
+    };
+    let (mut title, mut replaces, mut file) = (None, None, None);
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name() {
+            Some("title") => title = Some(field.text().await.map_err(bad)?),
+            Some("replaces") => replaces = Some(field.text().await.map_err(bad)?),
+            Some("file") => {
+                let name = field.file_name().unwrap_or_default().to_string();
+                file = Some((name, field.bytes().await.map_err(bad)?));
+            }
+            other => {
+                let why = format!("the form has a field we don't know: {other:?}");
+                return Err(Problem::Invalid(why).into());
+            }
+        }
+    }
+    let (name, bytes) = file.ok_or(Problem::Invalid("the form has no `file`".into()))?;
+    if bytes.len() > MAX_DRAFT_BYTES {
+        return Err(too_large().into());
+    }
+    let mut new = jobs.files().read(&me, bytes).await?;
+    new.title = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| name.rsplit_once('.').map_or(&*name, |(n, _)| n).to_string());
+    new.replaces = replaces.filter(|id| !id.is_empty());
+    Ok((StatusCode::CREATED, Json(jobs.save_draft(me, new).await?)))
 }
 
 async fn list<T, H>(State(jobs): App<T, H>, Extension(me): Me) -> Result<Json<Vec<Job>>>

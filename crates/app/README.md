@@ -74,11 +74,17 @@ If a review already counted a study, a line that cites both rests on one thing. 
 { "title": "Chapter 2", "text": "AI tutors can help [1, 2].\n\nReferences\n[1] Kestin et al. (2025). https://doi.org/10.1038/s41598-025-97652-6" }
 ```
 
-- It reads numbered citations: `[1]`, `(1)` or `¹`, with a numbered list of references at the end. If it finds neither, the answer is 400 and says why.
-- What the draft leaves open is said in the title of a source, and never guessed: "Reference 2 is not in the list", or "Two references have the number 3".
+- It reads numbered citations, `[1]`, `(1)` or `¹`, and author-year ones, `(Wang, 2025)`, with a list of references at the end. If it finds neither, the answer is 400 and says why.
+- What the draft leaves open is said in the title of a source, and never guessed: "Reference 2 is not in the list", "Two references have the number 3", or "The list has no one reference for \"Smith, 2019\"".
 - If one reference has two DOIs, such as a paper and its preprint, both are looked up. The second becomes a source of its own, and the two count each other. So if either was retracted, the line needs a look.
 - Up to 500,000 characters.
 - A new version of a saved draft can say so with `"replaces": "<id of the earlier one>"`. Both stay, and `GET /api/reports/{report}/changes` on the new one compares them. What the user crossed out in the earlier one is not carried over.
+
+`POST /api/drafts/file` does the same for a Word (.docx) or PDF file of up to 10 MB. Send a form (`FormData` in the browser) with the field `file`, and if you want `title` and `replaces`. Without a title it gets the name of the file.
+
+- The file is not kept, only the text of its lines and references.
+- It is read in a process of its own, with at most 20 seconds and 300 MB of memory. So a file made to crash its reader can't stop the backend. The user gets a 400 that says to paste the text instead.
+- A user can have one file read at a time, and two are read at once in all.
 
 `POST /api/drafts` does the same for a draft that was already read:
 

@@ -1,6 +1,7 @@
 //! Runs the agents for signed-in users, a few jobs at a time.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agents::{
@@ -17,6 +18,7 @@ use tokio::task::AbortHandle;
 
 use crate::alerts::Alerts;
 use crate::check::check;
+use crate::file::Files;
 use crate::limits::{JOB, Limits, Metered};
 
 /// The rest wait in the order they came. A user has one job at a time, so one
@@ -37,6 +39,8 @@ pub struct Setup<T, H> {
     /// to them.
     pub private_ai: bool,
     pub alerts: Arc<Alerts>,
+    /// This program, which starts itself again to read a file.
+    pub program: PathBuf,
 }
 
 /// Two citations can be one: a review that already counted the other paper.
@@ -67,6 +71,7 @@ pub struct Jobs<T: Transport, H> {
     limits: Limits,
     private_ai: bool,
     alerts: Arc<Alerts>,
+    files: Files,
     slots: Semaphore,
     going: Mutex<HashMap<String, AbortHandle>>,
 }
@@ -94,6 +99,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             limits: setup.limits,
             private_ai: setup.private_ai,
             alerts: setup.alerts,
+            files: Files::new(setup.program),
             slots: Semaphore::new(AT_ONCE),
             going: Mutex::default(),
         })
@@ -101,6 +107,10 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub(crate) fn files(&self) -> &Files {
+        &self.files
     }
 
     /// Asks Crossref about these papers, and answers in the same order. Up to

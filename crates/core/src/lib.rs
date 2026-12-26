@@ -142,7 +142,7 @@ pub struct Suggestion {
     pub claims: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewSource {
     pub title: String,
@@ -174,7 +174,7 @@ pub struct NewLine {
 
 /// A draft as its reader found it: what each line cites, and nothing about
 /// whether the papers say so.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewDraft {
     pub title: String,
@@ -189,7 +189,7 @@ pub struct NewDraft {
 
 /// A second DOI in one reference, such as that of the preprint. It is looked up
 /// too, because either of the two can be retracted.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OtherDoi {
     /// The place in `references`, from 0.
@@ -197,7 +197,7 @@ pub struct OtherDoi {
     pub doi: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CitedLine {
     pub text: String,
