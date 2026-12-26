@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use search::{Fetch, Page};
 use serde_json::{Value, json};
 use server::{Store, User, Who};
-use tekmerion_core::{Kind, NewClaim, NewLine, NewSource, Notice, Review, Verdict};
+use tekmerion_core::{Kind, NewClaim, NewLine, NewSource, Notice, Review, State, Verdict};
 use tower::ServiceExt;
 
 struct NoAi;
@@ -304,4 +304,92 @@ async fn one_click_turns_the_emails_off() {
     send_letters(&store, &post(&mail)).await.unwrap();
     assert_eq!(mail.letters.lock().unwrap().len(), 1);
     assert_eq!(store.news_for(&me).unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pasted_draft_is_saved_and_its_papers_are_looked_up() {
+    let (store, jobs, router, web) = program();
+    web.set("10.1/bad", "retraction");
+    web.set("10.1/good", "clear");
+    let user = store.sign_up("me@test.in", "a long password").unwrap();
+    let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+    let draft = json!({
+        "title": "Chapter 2",
+        "lines": [
+            { "text": "It helps [1].", "cites": [0] },
+            { "text": "It helps a lot [1, 2, 3].", "cites": [0, 1, 2] },
+            { "text": "A book says so [4].", "cites": [3] },
+            { "text": "Teachers need time." },
+        ],
+        "references": [
+            { "title": "Bad", "doi": "10.1/bad" },
+            { "title": "Good", "doi": "10.1/good" },
+            { "title": "Bad, listed again", "doi": "https://doi.org/10.1/BAD" },
+            { "title": "A book" },
+        ],
+    });
+    let body = draft.to_string();
+    let (status, _) = send(&router, "POST", "/api/drafts", "", &body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, reply) = send(&router, "POST", "/api/drafts", &cookie, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let id = serde_json::from_str::<Value>(&reply).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let report = store.get(&id).unwrap();
+    let sources: Vec<_> = report.sources.iter().map(|s| &*s.title).collect();
+    assert_eq!(sources, ["Bad", "Good", "A book"]);
+    assert_eq!(report.lines[1].claims.len(), 2, "the paper listed twice");
+    let states = |id: &str| -> Vec<State> {
+        let report = store.get(id).unwrap();
+        report.judge().iter().map(|s| s.state).collect()
+    };
+    let unsure = State::NotChecked;
+    assert_eq!(states(&id), [unsure, unsure, unsure, State::NoSource]);
+
+    // Crossref is asked after the answer.
+    while store.get(&id).unwrap().sources[1].notice == Notice::NotChecked {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    let notices: Vec<_> = store.get(&id).unwrap().sources;
+    let notices: Vec<_> = notices.iter().map(|s| s.notice).collect();
+    use Notice::{NoneFound, NotChecked, Retracted};
+    assert_eq!(notices, [Retracted, NoneFound, NotChecked]);
+    assert_eq!(
+        states(&id),
+        [State::CheckAgain, unsure, unsure, State::NoSource]
+    );
+    // It was retracted before, so it isn't news.
+    assert!(store.news_for(&user).unwrap().is_empty());
+    assert_eq!(store.get(&id).unwrap().leaning()[0].source, "s1");
+
+    // From now on it is watched like any other report, and its file opens again.
+    web.set("10.1/good", "retraction");
+    next_day(&store, &web);
+    check_papers(&jobs).await.unwrap();
+    assert_eq!(store.news_for(&user).unwrap().len(), 1);
+    let file = store.save_run(&id).unwrap();
+    assert!(store.open_run_for(&user, &file, Who::User).is_ok());
+}
+
+#[tokio::test]
+async fn a_bad_draft_saves_nothing() {
+    let (store, _, router, _) = program();
+    let user = store.sign_up("me@test.in", "a long password").unwrap();
+    let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+    let one = json!([{ "title": "A" }]);
+    for (lines, references) in [
+        (json!([]), one.clone()),
+        (json!([{ "text": "A line." }]), json!([])),
+        (json!([{ "text": "A line.", "cites": [1] }]), one.clone()),
+        (json!([{ "text": " ", "cites": [0] }]), one.clone()),
+        (json!(vec![json!({ "text": "x" }); 1001]), one),
+    ] {
+        let body = json!({ "title": "T", "lines": lines, "references": references });
+        let (status, _) = send(&router, "POST", "/api/drafts", &cookie, &body.to_string()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    assert!(store.list().unwrap().is_empty());
 }

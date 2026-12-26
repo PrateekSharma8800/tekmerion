@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tekmerion_core::{
-    Claim, Kind, Line, LinkedBy, Links, NewClaim, NewLine, NewSource, Notice, Problem, Report,
-    Review, Source, Suggestion,
+    Claim, Kind, Line, LinkedBy, Links, NewClaim, NewDraft, NewLine, NewSource, Notice, Problem,
+    Report, Review, Source, Suggestion,
 };
 
 use crate::accounts::User;
@@ -141,6 +141,9 @@ pub struct SavedRun {
 
 const SAVED_RUN_VERSION: u32 = 1;
 const MAX_WHO: usize = 100;
+/// The most lines and references in one draft. A thesis chapter has fewer.
+const MAX_LINES: usize = 1_000;
+const MAX_REFERENCES: usize = 300;
 /// One user's reports, so nobody can fill the disk for everyone.
 const MAX_REPORTS: i64 = 100;
 
@@ -215,6 +218,70 @@ impl Store {
             let report = Report::new(id, kind, title, &now(tx)?)?;
             insert_report(tx, &report, owner)?;
             log(tx, &report.id, who, "report_created", &report.id, &report)?;
+            Ok(report)
+        })
+    }
+
+    /// Saves a pasted draft: its papers, its lines, and which line cites which
+    /// paper. Nobody has checked yet that a paper says what its line says, so
+    /// the lines start as "not checked". A paper listed twice is one source.
+    pub fn save_draft(&self, owner: &User, new: NewDraft) -> Result<Report> {
+        for (what, have, most) in [
+            ("lines", new.lines.len(), MAX_LINES),
+            ("references", new.references.len(), MAX_REFERENCES),
+        ] {
+            if have == 0 || have > most {
+                let why = format!("a draft needs 1 to {most} {what}, and this has {have}");
+                return Err(Problem::Invalid(why).into());
+            }
+        }
+        self.write(|tx| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let now = now(tx)?;
+            let mut report = Report::new(id.clone(), Kind::Draft, &new.title, &now)?;
+            insert_report(tx, &report, Some(owner))?;
+            log(tx, &id, Who::User, "report_created", &id, &report)?;
+
+            let mut sources = Vec::with_capacity(new.references.len());
+            for reference in new.references {
+                let same = reference.doi.as_deref().and_then(|d| report.with_doi(d));
+                if let Some(same) = same {
+                    sources.push(same.id.clone());
+                    continue;
+                }
+                let source = report.add_source(reference)?;
+                add(tx, &id, "source_added", &source)?;
+                sources.push(source.id);
+            }
+            for line in new.lines {
+                let mut cited: Vec<&String> = Vec::new();
+                for &n in &line.cites {
+                    let source = sources.get(n).ok_or_else(|| {
+                        Problem::Invalid(format!("a line cites reference {n}, which isn't there"))
+                    })?;
+                    if !cited.contains(&source) {
+                        cited.push(source);
+                    }
+                }
+                let mut claims = Vec::with_capacity(cited.len());
+                for source in cited {
+                    let claim = NewClaim {
+                        source_id: source.clone(),
+                        text: line.text.clone(),
+                        quote: String::new(),
+                    };
+                    let claim = report.add_claim(claim, &now)?;
+                    add(tx, &id, "claim_added", &claim)?;
+                    claims.push(claim.id);
+                }
+                let line = NewLine {
+                    text: line.text,
+                    claims,
+                    rests_on: Vec::new(),
+                };
+                let line = report.add_line(line, Who::User.linked_by())?;
+                add(tx, &id, "line_added", &line)?;
+            }
             Ok(report)
         })
     }
@@ -704,6 +771,12 @@ fn links(tx: &Transaction, id: &str, table: &str, column: &str) -> Result<Vec<(S
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(pairs)
+}
+
+/// Saves one new item and its log row.
+fn add<T: Item + Serialize>(tx: &Transaction, report: &str, action: &str, item: &T) -> Result<()> {
+    item.save(tx, report)?;
+    log(tx, report, Who::User, action, item.id(), item)
 }
 
 pub(crate) fn log(
