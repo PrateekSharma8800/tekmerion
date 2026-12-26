@@ -136,22 +136,29 @@ fn years_and_numbers_in_a_line_are_words() {
 
 #[test]
 fn the_longest_drafts_are_compared_quickly() {
-    // Every line is new words, so each is compared with each.
-    let write = |start: usize| -> Report {
+    // No line is the same, and most pairs share many words, so each line is
+    // compared with each.
+    let write = |step: usize| -> Report {
         let lines: Vec<String> = (0..1_000)
             .map(|n| {
                 (0..60)
-                    .map(|w| format!("w{} ", (start + n * 7 + w * w) % 900))
+                    .map(|w| format!("w{} ", (n * step + w * w) % 90))
                     .collect()
             })
             .collect();
-        let lines: Vec<(&str, &[usize])> = lines.iter().map(|l| (l.as_str(), &[][..])).collect();
+        let lines: Vec<(String, &[usize])> = (0..)
+            .zip(lines)
+            .map(|(n, l)| (format!("{l} v{step} {n}"), &[][..]))
+            .collect();
+        let lines: Vec<(&str, &[usize])> = lines.iter().map(|(l, c)| (l.as_str(), *c)).collect();
         draft(&[], &lines)
     };
-    let (old, new) = (write(0), write(3));
+    let (old, new) = (write(7), write(11));
     let start = std::time::Instant::now();
-    new.changes_since(&old);
+    let changes = new.changes_since(&old);
     let took = start.elapsed();
+    assert!(changes.lines.iter().all(|l| l.words != Words::Same));
+    assert_eq!(changes.lines.len(), 1_000);
     assert!(took.as_secs() < 10, "{took:?}");
     println!("{took:?}");
 }
