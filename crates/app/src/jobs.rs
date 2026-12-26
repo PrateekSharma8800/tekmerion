@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use agents::{
     Error, Models, Run, State, Team, Tier, Transport, advance, find_proof, plan, publish_for,
 };
-use search::{Discovery, Fetch, Library, Researcher};
+use search::{Discovery, Fetch, Library, MANY, Researcher};
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
 use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
 use tokio::sync::Semaphore;
@@ -80,9 +80,10 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         &self.store
     }
 
-    /// Asks Crossref about one paper again.
-    pub async fn check(&self, doi: &str) -> Notice {
-        self.team.search.check(doi).await
+    /// Asks Crossref about these papers, and answers in the same order. Up to
+    /// [`MANY`] of them take one request.
+    pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {
+        self.team.search.check_many(dois).await
     }
 
     /// Saves a pasted draft, and then looks its papers up in Crossref. That goes
@@ -97,14 +98,18 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             .filter_map(|s| Some((s.id.clone(), s.doi.clone()?)))
             .collect();
         tokio::spawn(async move {
-            for (source, doi) in papers {
-                let found = jobs.check(&doi).await;
-                if found == Notice::NotChecked {
-                    continue;
-                }
+            for some in papers.chunks(MANY) {
+                let (sources, dois): (Vec<String>, Vec<String>) = some.iter().cloned().unzip();
+                let found = jobs.check_many(&dois).await;
                 let id = id.clone();
                 let save = move |s: Store| {
-                    s.set_notice(&id, &source, found, None, Who::Agent("Retraction check"))
+                    let who = Who::Agent("Retraction check");
+                    for (source, found) in sources.iter().zip(found) {
+                        if found != Notice::NotChecked {
+                            s.set_notice(&id, source, found, None, who)?;
+                        }
+                    }
+                    Ok(())
                 };
                 if blocking(jobs.store.clone(), save).await.is_err() {
                     return; // deleted while we asked

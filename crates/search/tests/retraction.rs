@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use common::Fake;
 use search::{Crossref, Status, Why};
+use serde_json::json;
 
 /// Titles and notice types as Crossref listed them. Long titles are cut short.
 const PAPERS: [(&str, &str, &[&str], Status); 9] = [
@@ -154,4 +155,81 @@ async fn requests_go_one_at_a_time_at_most_five_a_second() {
     for pair in asked.windows(2) {
         assert!(pair[1].1 - pair[0].1 >= Duration::from_millis(200));
     }
+}
+
+/// Crossref's answer to a search for several DOIs.
+fn records(works: &[(&str, &[&str])]) -> String {
+    let items: Vec<_> = works
+        .iter()
+        .map(|(doi, types)| {
+            let updates: Vec<_> = types.iter().map(|t| json!({ "type": t })).collect();
+            json!({ "DOI": doi, "title": ["A study"], "updated-by": updates })
+        })
+        .collect();
+    json!({ "message": { "items": items } }).to_string()
+}
+
+fn list(dois: &[&str]) -> Vec<String> {
+    dois.iter().map(|d| d.to_string()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_papers_take_one_request_and_a_missing_one_is_asked_about_alone() {
+    let reply = records(&[
+        ("10.1/c", &[]),
+        ("10.1/bad", &["retraction"]),
+        ("10.1/a", &[]),
+    ]);
+    let http = Fake::default()
+        .on("works?", 200, "", &reply)
+        .on("works/10.1%2Fgone", 404, "", "")
+        .on("works/10.1%2Fx%2Cy", 200, "", &record("RETRACTED: X", &[]));
+    let dois = list(&["10.1/a", "10.1/BAD", "10.1/gone", "10.1/x,y", "10.1/c"]);
+    let found = Crossref::default().check_many(&http, &dois).await;
+    let expected = [
+        Status::Clear,
+        Status::Retracted,
+        Status::NotChecked(Why::NotInCrossref),
+        Status::Retracted,
+        Status::Clear,
+    ];
+    assert_eq!(found, expected);
+    let asked = http.asked.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    // The comma would have cut that DOI in two.
+    assert!(!asked[0].0.contains("x%2Cy"), "{}", asked[0].0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_papers_are_never_clear_after_a_failed_lookup() {
+    let dois: Vec<String> = (0..60).map(|n| format!("10.1/{n}")).collect();
+    let down = Fake::default().down("crossref");
+    let found = Crossref::default().check_many(&down, &dois).await;
+    assert_eq!(found, [Status::NotChecked(Why::Unreachable); 60]);
+    let asked = down.asked.lock().unwrap();
+    assert_eq!(asked.len(), 6, "three tries for each of two searches");
+    for pair in asked.windows(2) {
+        assert!(pair[1].1 - pair[0].1 >= Duration::from_secs(1));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_makes_no_sense_settles_nothing() {
+    let dois = list(&["10.1/a", "10.1/b", "10.1/c", "10.1/d", "10.1/e"]);
+    let junk = Fake::default().on("works?", 200, "", "<html>").on(
+        "works/",
+        200,
+        "",
+        &record("A study", &["retraction"]),
+    );
+    let found = Crossref::default().check_many(&junk, &dois).await;
+    assert_eq!(found, [Status::Retracted; 5]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_few_papers_are_asked_about_one_by_one() {
+    let http = Fake::default().on("works/", 200, "", &record("A study", &[]));
+    let dois = list(&["10.1/a", "10.1/b", "10.1/c"]);
+    let found = Crossref::default().check_many(&http, &dois).await;
+    assert_eq!(found, [Status::Clear; 3]);
 }
