@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::{Http, Keys, Tier, setting};
-use app::{Alerts, Jobs, Limits, Post, Setup, Smtp, back_up_daily, check_papers_daily, router};
+use app::{
+    Alerts, Jobs, Limits, Post, Setup, Smtp, back_up_daily, check_papers_daily, router, send_resets,
+};
 use search::Web;
 use server::{Store, restore};
 use tokio::process::{Child, Command};
@@ -81,16 +83,21 @@ async fn main() -> Result<(), Failed> {
         None => None,
         Some(smtp) => {
             let need = |name| setting(name).ok_or(format!("TEKMERION_SMTP also needs {name}"));
-            Some(Post {
+            Some(Arc::new(Post {
                 mail: Smtp::new(&smtp, &need("TEKMERION_MAIL_FROM")?)?,
                 site: need("TEKMERION_URL")?.trim_end_matches('/').to_string(),
-            })
+            }))
         }
     };
+    let resets = post.clone().map(|post| {
+        let (ask, asked) = tokio::sync::mpsc::channel(100);
+        tokio::spawn(send_resets(store.clone(), post, asked, alerts.clone()));
+        ask
+    });
     tokio::spawn(check_papers_daily(jobs.clone(), post, alerts.clone()));
 
-    let backend =
-        axum::serve(listener, router(store, https, jobs)).with_graceful_shutdown(asked_to_stop());
+    let backend = axum::serve(listener, router(store, https, jobs, resets))
+        .with_graceful_shutdown(asked_to_stop());
     if !web {
         return Ok(backend.await?);
     }

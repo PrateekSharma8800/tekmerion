@@ -1,4 +1,5 @@
-//! Emails about a retraction found after the report was made.
+//! The emails: about a retraction found after the report was made, and for a
+//! forgotten password.
 
 use std::future::Future;
 
@@ -8,15 +9,18 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use server::Letter;
 use tekmerion_core::Kind;
 
-pub const SUBJECT: &str = "A paper in your report was retracted";
+pub const RETRACTED: &str = "A paper in your report was retracted";
+pub const FORGOT: &str = "Set a new password for Tekmerion";
 
 pub trait Mail: Send + Sync {
-    /// `off` turns the emails off with one POST request.
+    /// `off` turns such emails off with one POST request. `None` for one that
+    /// the user asked for.
     fn send(
         &self,
         to: &str,
+        subject: &str,
         text: String,
-        off: &str,
+        off: Option<&str>,
     ) -> impl Future<Output = Result<(), String>> + Send;
 }
 
@@ -44,21 +48,37 @@ impl Smtp {
 }
 
 impl Mail for Smtp {
-    async fn send(&self, to: &str, text: String, off: &str) -> Result<(), String> {
-        let message = message(self.from.clone(), to, text, off)?;
+    async fn send(
+        &self,
+        to: &str,
+        subject: &str,
+        text: String,
+        off: Option<&str>,
+    ) -> Result<(), String> {
+        let message = message(self.from.clone(), to, subject, text, off)?;
         let sent = self.server.send(message).await;
         sent.map(|_| ()).map_err(|e| e.to_string())
     }
 }
 
-fn message(from: Mailbox, to: &str, text: String, off: &str) -> Result<Message, String> {
+fn message(
+    from: Mailbox,
+    to: &str,
+    subject: &str,
+    text: String,
+    off: Option<&str>,
+) -> Result<Message, String> {
     let to = to.parse().map_err(|_| "not an email address")?;
-    Message::builder()
+    let mut message = Message::builder()
         .from(from)
         .to(Mailbox::new(None, to))
-        .subject(SUBJECT)
-        .header(Unsubscribe(format!("<{off}>")))
-        .header(OneClick)
+        .subject(subject);
+    if let Some(off) = off {
+        message = message
+            .header(Unsubscribe(format!("<{off}>")))
+            .header(OneClick);
+    }
+    message
         .header(ContentType::TEXT_PLAIN)
         .body(text)
         .map_err(|e| e.to_string())
@@ -97,6 +117,17 @@ impl Header for OneClick {
     fn display(&self) -> HeaderValue {
         HeaderValue::new(Self::name(), "List-Unsubscribe=One-Click".into())
     }
+}
+
+/// The key is after a `#`, which a browser doesn't send to any server, so it
+/// can't end up in a log.
+pub fn write_reset(site: &str, key: &str) -> String {
+    format!(
+        "Someone asked for a new password for your Tekmerion account.\n\n\
+         Set it here: {site}/new-password#{key}\n\n\
+         The link works once, for one hour. If this wasn't you, do nothing. Your \
+         password stays as it is.\n"
+    )
 }
 
 /// `site` is the website's address, without a slash at the end.
@@ -140,7 +171,14 @@ mod tests {
     fn the_email_has_a_one_click_way_out() {
         let from = "Tekmerion <hello@example.com>".parse().unwrap();
         let off = "https://site.example/api/mail/off?key=abc";
-        let made = message(from, "me@example.com", "Line 2: “é”".into(), off).unwrap();
+        let made = message(
+            from,
+            "me@example.com",
+            RETRACTED,
+            "Line 2: “é”".into(),
+            Some(off),
+        )
+        .unwrap();
         let raw = String::from_utf8(made.formatted()).unwrap();
         assert!(
             raw.contains(&format!("List-Unsubscribe: <{off}>\r\n")),

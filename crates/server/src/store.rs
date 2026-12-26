@@ -17,13 +17,14 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 6] = [
+const STEPS: [&str; 7] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
     include_str!("accounts.sql"),
     include_str!("jobs.sql"),
     include_str!("news.sql"),
+    include_str!("resets.sql"),
 ];
 
 #[derive(Debug)]
@@ -35,6 +36,8 @@ pub enum Error {
     TooManyTries,
     /// Too many new accounts at once, whoever is making them.
     TooManyAccounts,
+    /// No mail server is set up.
+    NoMail,
     /// The database has reached the size it may have.
     Full,
     Database(String),
@@ -50,6 +53,7 @@ impl std::fmt::Display for Error {
             Error::TooManyAccounts => {
                 write!(f, "too many new accounts right now. Try again in an hour")
             }
+            Error::NoMail => write!(f, "we can't send emails yet"),
             Error::Full => write!(
                 f,
                 "there is no room for more right now. What is saved is safe"

@@ -19,6 +19,9 @@ The backend runs on `http://127.0.0.1:4000` and saves to `tekmerion.db` in the f
 | `POST /api/session`: sign in | `email`, `password` |
 | `GET /api/session`: who is signed in | |
 | `DELETE /api/session`: sign out | |
+| `PUT /api/account/password`: change it. Signs out everywhere else | `password`, `new_password` |
+| `POST /api/account/forgot`: sends a link by email. Needs no session | `email` |
+| `POST /api/account/reset`: set a new password with the key from the link, and sign in | `key`, `new_password` |
 | `DELETE /api/account`: deletes the account and everything in it, for good | `password` |
 
 Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as long as the website passes `/api` on to the backend. Without it every other route answers 401.
@@ -28,10 +31,11 @@ Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as 
 - `store.create(...)` makes a report with no owner, which nobody can open over HTTP. For a user, call `store.create_for(&user, ...)`. Reports from before accounts have no owner either.
 - After 10 wrong passwords an email has to wait 15 minutes.
 - A deleted account stays in the backups for up to 7 days, like a deleted report. The website must say so.
-
 - 60 new accounts an hour can be made, for everyone together. A user can have 100 reports.
+- `forgot` is in `crates/app`, which has the mail server. It always answers 202, so it doesn't tell who has an account. Without a mail server it answers 503.
+- The link is `<website>/new-password#<key>`. It works once, for one hour. One user gets at most 3 in an hour.
 
-**Still missing:** there is no way to reset a forgotten password, and nobody checks that an email is really yours. Both need a mail account.
+**Still missing:** the website has no `/new-password` page yet, and nobody checks that a new account's email is really theirs.
 
 ## Routes
 

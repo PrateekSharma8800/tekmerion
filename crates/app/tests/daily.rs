@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use agents::{Keys, Reply, Tier, Transport};
-use app::{Alerts, Jobs, Limits, Mail, Post, Setup, check_papers, router, send_letters};
+use app::{
+    Alerts, Jobs, Limits, Mail, Post, Setup, check_papers, router, send_letters, send_resets,
+};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -65,11 +67,11 @@ struct Box {
 }
 
 impl Mail for &Box {
-    async fn send(&self, to: &str, text: String, off: &str) -> Result<(), String> {
+    async fn send(&self, to: &str, _: &str, text: String, off: Option<&str>) -> Result<(), String> {
         if *self.down.lock().unwrap() {
             return Err("no answer".into());
         }
-        let letter = (to.to_string(), text, off.to_string());
+        let letter = (to.to_string(), text, off.unwrap_or_default().to_string());
         self.letters.lock().unwrap().push(letter);
         Ok(())
     }
@@ -91,7 +93,7 @@ fn program() -> Program {
         alerts: Arc::new(Alerts::new(None)),
     };
     let jobs = Jobs::new(store.clone(), agents::Store::in_memory().unwrap(), setup);
-    let router = router(store.clone(), false, jobs.clone());
+    let router = router(store.clone(), false, jobs.clone(), None);
     (store, jobs, router, web)
 }
 
@@ -392,4 +394,45 @@ async fn a_bad_draft_saves_nothing() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
     assert!(store.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_forgotten_password_gets_a_link_and_a_stranger_gets_the_same_answer() {
+    let (store, jobs, without_mail, _) = program();
+    store.sign_up("me@test.in", "a long password").unwrap();
+    let body = |email: &str| json!({ "email": email }).to_string();
+    let path = "/api/account/forgot";
+    let (status, _) = send(&without_mail, "POST", path, "", &body("me@test.in")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let (ask, asked) = tokio::sync::mpsc::channel(10);
+    let router = router(store.clone(), false, jobs, Some(ask));
+    let mut answers = Vec::new();
+    for email in ["nobody@test.in", "me@test.in"] {
+        answers.push(send(&router, "POST", path, "", &body(email)).await);
+    }
+    assert_eq!(answers[0], (StatusCode::ACCEPTED, String::new()));
+    assert_eq!(answers[0], answers[1]);
+
+    // The queue closes with the router, so this ends when all are sent.
+    drop(router);
+    let mail: &'static Box = std::boxed::Box::leak(std::boxed::Box::default());
+    send_resets(
+        store.clone(),
+        Arc::new(post(mail)),
+        asked,
+        Arc::new(Alerts::new(None)),
+    )
+    .await;
+    let letters = mail.letters.lock().unwrap().clone();
+    assert_eq!(letters.len(), 1);
+    let (to, text, off) = &letters[0];
+    assert_eq!((to.as_str(), off.as_str()), ("me@test.in", ""));
+    let (_, rest) = text
+        .split_once("https://site.example/new-password#")
+        .unwrap();
+    let key = rest.split_whitespace().next().unwrap();
+    let body = json!({ "key": key, "new_password": "another password" }).to_string();
+    let (status, _) = send(&without_mail, "POST", "/api/account/reset", "", &body).await;
+    assert_eq!(status, StatusCode::OK);
 }

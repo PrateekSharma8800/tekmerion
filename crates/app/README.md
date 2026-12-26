@@ -77,7 +77,7 @@ When a paper was retracted, its user gets one email. It names the lines that no 
 | `GET /api/mail/off?key=`: the link in the email, a page with one button | |
 | `POST /api/mail/off?key=`: turns them off without signing in | |
 
-Emails need three settings. Without them the check still runs, and the news is only on the website.
+Emails need three settings. Without them the check still runs, and the news is only on the website. Nobody can get a link for a forgotten password either.
 
 | Setting | Example |
 |---|---|

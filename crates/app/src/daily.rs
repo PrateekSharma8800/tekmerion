@@ -1,4 +1,4 @@
-//! Work that happens once a day.
+//! Work that happens away from any request: once a day, or by email.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,10 +8,11 @@ use agents::Transport;
 use search::Fetch;
 use server::{Store, Who, run as blocking};
 use tekmerion_core::Notice;
+use tokio::sync::mpsc::Receiver;
 
 use crate::alerts::Alerts;
 use crate::jobs::Jobs;
-use crate::mail::{Mail, write};
+use crate::mail::{FORGOT, Mail, RETRACTED, write, write_reset};
 
 /// It looks every hour if today's work is done, so a restart or a computer that
 /// slept doesn't skip a day.
@@ -41,7 +42,7 @@ pub struct Post<M> {
 
 pub async fn check_papers_daily<T, H, M>(
     jobs: Arc<Jobs<T, H>>,
-    post: Option<Post<M>>,
+    post: Option<Arc<Post<M>>>,
     alerts: Arc<Alerts>,
 ) where
     T: Transport + 'static,
@@ -122,7 +123,11 @@ pub async fn send_letters<M: Mail>(store: &Store, post: &Post<M>) -> server::Res
     for letter in blocking(store.clone(), |s| s.letters()).await? {
         let off = format!("{}/api/mail/off?key={}", post.site, letter.key);
         let text = write(&letter, &post.site, &off);
-        match post.mail.send(&letter.to.email, text, &off).await {
+        match post
+            .mail
+            .send(&letter.to.email, RETRACTED, text, Some(&off))
+            .await
+        {
             Ok(()) => blocking(store.clone(), move |s| s.mailed(&letter)).await?,
             Err(why) => failed = Some(why),
         }
@@ -130,5 +135,29 @@ pub async fn send_letters<M: Mail>(store: &Store, post: &Post<M>) -> server::Res
     match failed {
         Some(why) => Err(server::Error::Database(format!("mail: {why}"))),
         None => Ok(()),
+    }
+}
+
+/// Sends a link to everyone who forgot their password. `asked` holds the emails
+/// they typed. The answer they got was the same whether or not we know them.
+pub async fn send_resets<M: Mail>(
+    store: Store,
+    post: Arc<Post<M>>,
+    mut asked: Receiver<String>,
+    alerts: Arc<Alerts>,
+) {
+    while let Some(email) = asked.recv().await {
+        let sent = match blocking(store.clone(), move |s| s.start_reset(&email)).await {
+            Ok(None) => continue,
+            Ok(Some((user, key))) => {
+                let text = write_reset(&post.site, &key);
+                post.mail.send(&user.email, FORGOT, text, None).await
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(why) = sent {
+            eprintln!("{why}");
+            alerts.send("an email for a new password could not be sent", "mail");
+        }
     }
 }

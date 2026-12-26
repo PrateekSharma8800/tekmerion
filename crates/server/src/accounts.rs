@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tekmerion_core::Problem;
@@ -37,6 +37,10 @@ const MAX_NEW: u32 = 60;
 const NEW_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 /// One hash takes 19 MB, so only a few run at once.
 const HASHES_AT_ONCE: usize = 4;
+/// How long a link for a forgotten password works, and how many of them one
+/// user gets in that time, so nobody can fill a stranger's mailbox.
+const RESET_SECONDS: i64 = 60 * 60;
+const MAX_RESETS: i64 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct User {
@@ -48,12 +52,7 @@ pub struct User {
 impl Store {
     pub fn sign_up(&self, email: &str, password: &str) -> Result<User> {
         let email = tidy_email(email)?;
-        let length = password.chars().count();
-        if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&length) {
-            let why = format!("a password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters");
-            return Err(Problem::Invalid(why).into());
-        }
-        let hash = hash(password)?;
+        let hash = new_hash(password)?;
         self.write(|tx| {
             let taken: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM users WHERE email = ?1)",
@@ -160,11 +159,88 @@ impl Store {
             }
             tx.execute("DELETE FROM jobs WHERE owner = ?1", [&user.id])?;
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
+            tx.execute("DELETE FROM resets WHERE user_id = ?1", [&user.id])?;
             tx.execute("DELETE FROM users WHERE id = ?1", [&user.id])?;
             Ok(())
         })?;
         self.empty_wal()
     }
+
+    /// Ends every session, so someone who had the old password is out.
+    pub fn change_password(&self, user: &User, new: &str) -> Result<()> {
+        let hash = new_hash(new)?;
+        self.write(|tx| set_password(tx, &user.id, &hash))
+    }
+
+    /// A key for the link in the email. `None` if nobody has this email, or if
+    /// they asked too often.
+    pub fn start_reset(&self, email: &str) -> Result<Option<(User, String)>> {
+        let email = email.trim().to_lowercase();
+        let secret = secret_key()?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM resets WHERE made_at <= unixepoch() - ?1",
+                [RESET_SECONDS],
+            )?;
+            let id: Option<String> = tx
+                .query_row("SELECT id FROM users WHERE email = ?1", [&email], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            let made = tx.execute(
+                "INSERT INTO resets (secret, user_id, made_at)
+                 SELECT ?1, ?2, unixepoch()
+                 WHERE (SELECT count(*) FROM resets WHERE user_id = ?2) < ?3",
+                params![hex(&Sha256::digest(&secret)), id, MAX_RESETS],
+            )?;
+            Ok((made == 1).then_some((User { id, email }, secret)))
+        })
+    }
+
+    /// Sets a new password with the key from the email, and uses the key up.
+    pub fn reset_password(&self, key: &str, new: &str) -> Result<User> {
+        let key = hex(&Sha256::digest(key));
+        // Looked up first, because a wrong key must not cost us a hash.
+        reset_user(&self.db(), &key)?;
+        let hash = new_hash(new)?;
+        self.write(|tx| {
+            let user = reset_user(tx, &key)?;
+            set_password(tx, &user.id, &hash)?;
+            Ok(user)
+        })
+    }
+}
+
+fn reset_user(db: &Connection, key: &str) -> Result<User> {
+    db.query_row(
+        "SELECT users.id, email FROM resets JOIN users ON users.id = user_id
+         WHERE secret = ?1 AND made_at > unixepoch() - ?2",
+        params![key, RESET_SECONDS],
+        |r| {
+            Ok(User {
+                id: r.get(0)?,
+                email: r.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| {
+        let why = "this link is too old or was already used. Ask for a new one";
+        Problem::Invalid(why.to_string()).into()
+    })
+}
+
+fn set_password(tx: &Connection, user: &str, hash: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE users SET password = ?2 WHERE id = ?1",
+        params![user, hash],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user])?;
+    tx.execute("DELETE FROM resets WHERE user_id = ?1", [user])?;
+    Ok(())
 }
 
 /// Too long to guess.
@@ -183,6 +259,15 @@ fn tidy_email(email: &str) -> Result<String> {
         return Err(Problem::Invalid("that is not an email address".to_string()).into());
     }
     Ok(email)
+}
+
+fn new_hash(password: &str) -> Result<String> {
+    let length = password.chars().count();
+    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&length) {
+        let why = format!("a password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters");
+        return Err(Problem::Invalid(why).into());
+    }
+    hash(password)
 }
 
 fn hash(password: &str) -> Result<String> {
@@ -329,6 +414,61 @@ pub(crate) async fn delete_account(
     .await?;
     app.guard.forget(&email);
     Ok((StatusCode::NO_CONTENT, cookie("", 0, app.https)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    password: String,
+    new_password: String,
+}
+
+/// Signs out everywhere else. This browser gets a new session.
+pub(crate) async fn change_password(
+    State(app): State<AppState>,
+    Extension(user): Extension<User>,
+    Body(change): Body<Change>,
+) -> Result<Response> {
+    if change.password.chars().count() > MAX_PASSWORD {
+        return Err(Error::WrongPassword);
+    }
+    app.guard.count(&user.email)?;
+    let _turn = app.guard.hashes.acquire().await;
+    let email = user.email.clone();
+    let work = move |s: Store| {
+        s.check_password(&user.email, &change.password)?
+            .ok_or(Error::WrongPassword)?;
+        s.change_password(&user, &change.new_password)?;
+        s.start_session(&user)
+    };
+    let secret = run(app.store, work).await?;
+    app.guard.forget(&email);
+    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    Ok((StatusCode::NO_CONTENT, cookie).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reset {
+    key: String,
+    new_password: String,
+}
+
+/// Signs in too, because only the owner of the mailbox has the key.
+pub(crate) async fn reset_password(
+    State(app): State<AppState>,
+    Body(reset): Body<Reset>,
+) -> Result<Response> {
+    let _turn = app.guard.hashes.acquire().await;
+    let work = move |s: Store| {
+        let user = s.reset_password(&reset.key, &reset.new_password)?;
+        let secret = s.start_session(&user)?;
+        Ok((user, secret))
+    };
+    let (user, secret) = run(app.store, work).await?;
+    app.guard.forget(&user.email);
+    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    Ok((cookie, Json(user)).into_response())
 }
 
 /// Lets a request through only with a session, and to a report only if it is
