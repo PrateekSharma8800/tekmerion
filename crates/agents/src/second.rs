@@ -6,6 +6,8 @@
 //! or doesn't. A paper that does neither is not saved.
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
+
 use server::{Store as Record, Who};
 use tekmerion_core as core;
 
@@ -70,8 +72,9 @@ pub async fn find_second<T: Transport, S: Search>(
     Ok(SecondSearch { lines, left })
 }
 
-/// The lines that have exactly one paper and have not fallen, those on the
-/// heaviest paper first.
+/// The lines that stand on one paper and have not fallen, those on the
+/// heaviest paper first. Two papers where one counts or repeats the other are
+/// one.
 fn one_paper(report: &core::Report) -> Vec<String> {
     let heaviest: Vec<String> = report.leaning().into_iter().map(|l| l.source).collect();
     let mut lines: Vec<(usize, String)> = report
@@ -79,16 +82,73 @@ fn one_paper(report: &core::Report) -> Vec<String> {
         .into_iter()
         .filter(|now| !matches!(now.state, core::State::Falls | core::State::Dropped))
         .filter_map(|now| {
-            let [only] = now.left.as_slice() else {
+            if !one_leg(report, &now.left) {
                 return None;
-            };
-            let at = heaviest.iter().position(|source| source == only)?;
+            }
+            let at = heaviest
+                .iter()
+                .position(|source| now.left.contains(source))?;
             Some((at, now.line))
         })
         .collect();
     // Stable, so lines on the same paper stay in the report's order.
     lines.sort_by_key(|(at, _)| *at);
     lines.into_iter().map(|(_, line)| line).collect()
+}
+
+/// Whether all these papers come down to one.
+fn one_leg(report: &core::Report, papers: &[String]) -> bool {
+    let Some((first, rest)) = papers.split_first() else {
+        return false;
+    };
+    let mut joined = vec![first];
+    let mut rest: Vec<&String> = rest.iter().collect();
+    let mut at = 0;
+    while at < joined.len() {
+        let one = joined[at];
+        let (same, other): (Vec<&String>, Vec<&String>) =
+            rest.into_iter().partition(|two| linked(report, one, two));
+        joined.extend(same);
+        rest = other;
+        at += 1;
+    }
+    rest.is_empty()
+}
+
+/// Whether one of these two papers counts or repeats the other, or they are two
+/// copies of one.
+fn linked(report: &core::Report, a: &str, b: &str) -> bool {
+    let points = |from: &str, to: &str| {
+        let source = report.sources.iter().find(|s| s.id == from);
+        source.is_some_and(|s| s.includes.iter().any(|inside| inside == to))
+            || report.claims.iter().any(|c| {
+                c.source_id == from
+                    && c.review.as_ref().and_then(|r| r.origin.as_deref()) == Some(to)
+            })
+    };
+    let title = |id: &str| report.sources.iter().find(|s| s.id == id).map(|s| &s.title);
+    let copies = match (title(a), title(b)) {
+        (Some(a), Some(b)) => same_title(a, b) || same_title(b, a),
+        _ => false,
+    };
+    copies || points(a, b) || points(b, a)
+}
+
+/// Letters and digits only, in lower case.
+fn title_key(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `saved` names the paper titled `found`. In a pasted draft the saved
+/// title is the whole reference, so the title can be a part of it.
+fn same_title(saved: &str, found: &str) -> bool {
+    let (saved, found) = (title_key(saved), title_key(found));
+    // A very short title could be a part of anything.
+    !found.is_empty() && (saved == found || (found.len() >= 20 && saved.contains(&found)))
 }
 
 /// One quote a search found that could back the line, or say otherwise.
@@ -124,13 +184,21 @@ async fn second_for<T: Transport, S: Search>(
     }
     // The papers that may be offered, under the id the record or the search has.
     let mut usable = Vec::new();
+    let mut titles: Vec<String> = Vec::new();
     for source in &sources {
         let saved = known(&report, source);
         let id = saved.map_or_else(|| source.id.clone(), |s| s.id.clone());
-        let retracted = source.retracted || source.notice == core::Notice::Retracted;
+        // The record may know of a retraction the search did not get.
+        let retracted = source.retracted
+            || source.notice == core::Notice::Retracted
+            || saved.is_some_and(|s| s.notice == core::Notice::Retracted);
         let out = saved.is_some_and(|s| s.crossed_out);
-        if !retracted && !out && independent(&report, line_id, &id) {
+        // A preprint and the printed paper are one, so only the first is taken.
+        let title = title_key(&source.title);
+        let twice = !title.is_empty() && titles.contains(&title);
+        if !retracted && !out && !twice && independent(&report, line_id, &id, &source.title) {
             usable.push((source.id.clone(), id));
+            titles.push(title);
         }
     }
     let mut candidates = Vec::new();
@@ -249,12 +317,15 @@ async fn second_for<T: Transport, S: Search>(
         let (Some(id), Some(found)) = (record_id(candidate), &candidate.claim.review) else {
             continue;
         };
-        let in_record = |id: &str| saved.sources.iter().any(|s| s.id == id);
+        let origin = found
+            .origin
+            .as_deref()
+            .and_then(|o| record_source(&ids, &saved, o));
         let mut disputed_by = unique(&found.disputed_by);
         disputed_by.retain(|id| report.claims.iter().any(|c| &c.id == id));
         let checked = core::Review {
             verdict: verdict(found.verdict),
-            origin: found.origin.clone().filter(|o| in_record(o)),
+            origin: origin.filter(|o| Some(o) != source_of(&saved, &id).as_ref()),
             disputed_by,
         };
         record
@@ -262,21 +333,40 @@ async fn second_for<T: Transport, S: Search>(
             .map_err(failed)?;
     }
 
+    // A paper that repeats another one offered is saved, and the record knows
+    // it repeats, but it is not offered as one more paper.
+    let saved = record.get(report_id).map_err(failed)?;
+    let mut repeats = Vec::new();
+    let mut offered = |list: &[&Candidate]| {
+        let ids = unique(&list.iter().filter_map(|c| record_id(c)).collect::<Vec<_>>());
+        let papers: Vec<String> = ids.iter().filter_map(|id| source_of(&saved, id)).collect();
+        // One at a time, so that two which name each other don't both go.
+        let mut gone: Vec<String> = Vec::new();
+        let mut kept = Vec::new();
+        for id in ids {
+            let claim = saved.claims.iter().find(|c| c.id == id);
+            let repeats_one = claim.is_some_and(|claim| {
+                let first = claim.review.as_ref().and_then(|r| r.origin.as_ref());
+                first.is_some_and(|first| {
+                    first != &claim.source_id && papers.contains(first) && !gone.contains(first)
+                })
+            });
+            match repeats_one {
+                true => {
+                    gone.extend(source_of(&saved, &id));
+                    repeats.push(id);
+                }
+                false => kept.push(id),
+            }
+        }
+        kept
+    };
     let out = Second {
         line: line_id.into(),
-        backs: unique(
-            &backs
-                .iter()
-                .filter_map(|c| record_id(c))
-                .collect::<Vec<_>>(),
-        ),
-        against: unique(
-            &against
-                .iter()
-                .filter_map(|c| record_id(c))
-                .collect::<Vec<_>>(),
-        ),
+        backs: offered(&backs),
+        against: offered(&against),
     };
+
     let mut what = match (out.backs.is_empty(), out.against.is_empty()) {
         (true, true) => format!("Looked for a second paper for {line_id}. Nothing found."),
         _ => format!(
@@ -285,6 +375,12 @@ async fn second_for<T: Transport, S: Search>(
             named(&out.against)
         ),
     };
+    if !repeats.is_empty() {
+        what.push_str(&format!(
+            " Not counted, as they repeat one of these: {}.",
+            named(&repeats)
+        ));
+    }
     if skipped > 0 {
         what.push_str(&format!(" Quotes that could not be checked: {skipped}."));
     }
@@ -294,14 +390,29 @@ async fn second_for<T: Transport, S: Search>(
     Ok(out)
 }
 
+/// The record's id for a paper named by the search's id or the record's.
+fn record_source(ids: &HashMap<String, String>, report: &core::Report, id: &str) -> Option<String> {
+    let id = ids.get(id).map_or(id, String::as_str);
+    report
+        .sources
+        .iter()
+        .any(|s| s.id == id)
+        .then(|| id.to_string())
+}
+
+fn source_of(report: &core::Report, claim_id: &str) -> Option<String> {
+    let claim = report.claims.iter().find(|c| c.id == claim_id);
+    claim.map(|c| c.source_id.clone())
+}
+
 fn on_line(report: &core::Report, line_id: &str, claim_id: &str) -> bool {
     let line = report.lines.iter().find(|l| l.id == line_id);
     line.is_some_and(|l| l.claims.iter().any(|c| c == claim_id))
 }
 
-/// Whether this paper is neither one the line already has, nor one that counts
-/// it, nor one it counts.
-fn independent(report: &core::Report, line_id: &str, new: &str) -> bool {
+/// Whether this paper is neither one the line already has, nor a copy of one,
+/// nor one that counts it, nor one it counts.
+fn independent(report: &core::Report, line_id: &str, new: &str, title: &str) -> bool {
     let includes = |a: &str, b: &str| {
         let source = report.sources.iter().find(|s| s.id == a);
         source.is_some_and(|s| s.includes.iter().any(|inside| inside == b))
@@ -312,7 +423,11 @@ fn independent(report: &core::Report, line_id: &str, new: &str) -> bool {
         .filter(|c| on_line(report, line_id, &c.id))
         .all(|old| {
             let had = old.source_id.as_str();
-            had != new && !includes(new, had) && !includes(had, new)
+            let copy = report
+                .sources
+                .iter()
+                .any(|s| s.id == had && same_title(&s.title, title));
+            had != new && !copy && !includes(new, had) && !includes(had, new)
         })
 }
 
@@ -333,9 +448,58 @@ fn without_citations(text: &str) -> String {
             }
         }
     }
+    let out = without_raised(&without_round(&out));
     let mut out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for mark in [".", ",", ";", ":"] {
         out = out.replace(&format!(" {mark}"), mark);
+    }
+    out
+}
+
+/// Takes out `(1)` or `(2-4)`. A year such as `(2019)` stays.
+fn without_round(text: &str) -> String {
+    let number = |n: &str| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+    let cites = |inside: &str| {
+        inside
+            .split([',', '-', '–'])
+            .all(|piece| number(piece.trim()))
+    };
+    let mut out = String::new();
+    for (n, part) in text.split('(').enumerate() {
+        match part.split_once(')') {
+            Some((inside, rest)) if n > 0 && cites(inside) => out.push_str(rest),
+            _ => {
+                if n > 0 {
+                    out.push('(');
+                }
+                out.push_str(part);
+            }
+        }
+    }
+    out
+}
+
+/// Takes out raised numbers that cite, as in `memory¹`. The `²` of `m²` or
+/// `cm²` stays.
+fn without_raised(text: &str) -> String {
+    let raised = |c: char| "⁰¹²³⁴⁵⁶⁷⁸⁹".contains(c);
+    let mut out = String::new();
+    let mut cutting = false;
+    for c in text.chars() {
+        if raised(c) {
+            let word = out.chars().rev().take_while(|c| c.is_alphabetic()).count();
+            let after_mark = out.ends_with(['.', ',', ';', ':', ')']);
+            cutting = cutting || word >= 3 || after_mark;
+            if cutting {
+                continue;
+            }
+        } else if cutting && matches!(c, ',' | '-' | '–' | '⁻') {
+            // `¹,²`, but not the comma that ends the words before it.
+            continue;
+        } else {
+            cutting = false;
+        }
+        out.push(c);
     }
     out
 }
@@ -344,5 +508,40 @@ fn named(ids: &[String]) -> String {
     match ids.is_empty() {
         true => "none".into(),
         false => ids.join(", "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_is_found_inside_a_whole_reference() {
+        let reference = "Kestin et al. (2025). AI tutoring outperforms in-class active learning.";
+        let found = "AI Tutoring Outperforms In-Class Active Learning";
+        assert!(same_title(reference, found));
+        assert!(same_title("Memory.", "memory"));
+        // Too short to be looked for inside another title.
+        assert!(!same_title("Memory and sleep", "Memory"));
+        assert!(!same_title(reference, ""));
+    }
+
+    #[test]
+    fn citations_are_taken_out_of_what_is_searched() {
+        for (line, searched) in [
+            ("Tests help memory [1, 2].", "Tests help memory."),
+            ("Tests help memory (1).", "Tests help memory."),
+            ("Tests help (2-4) memory¹.", "Tests help memory."),
+            (
+                "Tests help memory.¹,² So test.",
+                "Tests help memory. So test.",
+            ),
+            (
+                "Since (2019) a 5 m² room [sic].",
+                "Since (2019) a 5 m² room [sic].",
+            ),
+        ] {
+            assert_eq!(without_citations(line), searched, "{line}");
+        }
     }
 }

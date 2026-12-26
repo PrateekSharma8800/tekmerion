@@ -38,12 +38,17 @@ fn models(replies: Vec<Value>) -> Models<Fake> {
 /// Finds the same papers for every line, and keeps what it was asked.
 struct Papers {
     found: Vec<(&'static str, bool)>,
+    /// The title and the quote of every paper, in place of its own.
+    title: Option<&'static str>,
+    quote: Option<&'static str>,
     asked: Mutex<Vec<String>>,
 }
 
 fn papers(found: Vec<(&'static str, bool)>) -> Papers {
     Papers {
         found,
+        title: None,
+        quote: None,
         asked: Mutex::default(),
     }
 }
@@ -53,12 +58,18 @@ impl Search for Papers {
         self.asked.lock().unwrap().extend_from_slice(targets);
         let sources = self.found.iter().map(|(id, retracted)| Source {
             id: id.to_string(),
-            title: id.to_string(),
+            title: self.title.unwrap_or(id).to_string(),
             doi: Some(format!("10.1000/{id}")),
             retracted: *retracted,
             ..Source::default()
         });
-        let claims = self.found.iter().map(|(id, _)| claim(id, id, None));
+        let claims = self.found.iter().map(|(id, _)| {
+            let mut claim = claim(id, id, None);
+            if let Some(quote) = self.quote {
+                claim.quote = quote.to_string();
+            }
+            claim
+        });
         Ok((sources.collect(), claims.collect()))
     }
 }
@@ -226,4 +237,96 @@ async fn a_private_draft_is_not_searched_without_private_ai() {
     let out = find_second(&models(Vec::new()), &search, &record, &id, false).await;
     assert!(out.is_err());
     assert!(search.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_preprint_of_the_lines_own_paper_is_not_offered() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    // `l2` and `l3` rest on the paper titled `b`. Only `l1` may take this one.
+    let search = Papers {
+        title: Some("B."),
+        ..papers(vec![("p", false)])
+    };
+    let m = models(vec![reviews(1), stances(&["backs"])]);
+    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    let backed: Vec<&str> = out
+        .lines
+        .iter()
+        .filter(|l| !l.backs.is_empty())
+        .map(|l| l.line.as_str())
+        .collect();
+    assert_eq!(backed, ["l1"]);
+}
+
+#[tokio::test]
+async fn a_paper_the_record_knows_is_retracted_is_not_offered() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    record
+        .set_notice(
+            &id,
+            "s3",
+            tekmerion_core::Notice::Retracted,
+            None,
+            Who::User,
+        )
+        .unwrap();
+    // A new quote from it, and the search has not heard of the notice.
+    let search = Papers {
+        quote: Some("another quote"),
+        ..papers(vec![("c", false)])
+    };
+    let before = record.get(&id).unwrap().claims.len();
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false)
+        .await
+        .unwrap();
+    assert!(out.lines.iter().all(|l| l.backs.is_empty()));
+    assert_eq!(record.get(&id).unwrap().claims.len(), before);
+}
+
+#[tokio::test]
+async fn a_paper_that_repeats_another_one_found_is_not_one_more() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    let search = papers(vec![("d", false), ("e", false)]);
+    let supported = |n, origin: Option<&str>| json!({ "n": n, "answer": { "verdict": "supported", "origin": origin } });
+    let m = models(vec![
+        json!({ "answers": [supported(0, None), supported(1, Some("d"))] }),
+        stances(&["backs", "backs"]),
+        stances(&["neither", "neither"]),
+        stances(&["neither", "neither"]),
+    ]);
+    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    assert_eq!(out.lines[0].backs, ["c4"]);
+    // The record says whom the other one repeats.
+    let after = record.get(&id).unwrap();
+    let origin = after.claims[4].review.as_ref().unwrap().origin.clone();
+    assert_eq!(origin, Some(after.claims[3].source_id.clone()));
+}
+
+#[tokio::test]
+async fn two_papers_where_one_repeats_the_other_are_one() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    let search = papers(Vec::new());
+    let before = find_second(&models(Vec::new()), &search, &record, &id, false)
+        .await
+        .unwrap();
+    assert!(before.lines.iter().all(|l| l.line != "l4"));
+    // `c` turns out to repeat `a`, so `l4` has one leg too.
+    let review = tekmerion_core::Review {
+        verdict: tekmerion_core::Verdict::Supported,
+        origin: Some("s1".into()),
+        disputed_by: Vec::new(),
+    };
+    record.set_review(&id, "c3", review, Who::User).unwrap();
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false)
+        .await
+        .unwrap();
+    let searched: Vec<&str> = out.lines.iter().map(|l| l.line.as_str()).collect();
+    assert!(
+        searched.contains(&"l4") || out.left.iter().any(|l| l == "l4"),
+        "{out:?}"
+    );
 }
