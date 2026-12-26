@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tekmerion_core::{
     Claim, Kind, Line, LinkedBy, Links, NewClaim, NewDraft, NewLine, NewSource, Notice, Problem,
-    Report, Review, Source, Suggestion,
+    Report, Review, Source, Suggestion, Verdict,
 };
 
 use crate::accounts::User;
@@ -110,6 +110,15 @@ impl Who<'_> {
             Who::Agent(_) => LinkedBy::Agent,
         }
     }
+}
+
+/// What was found in a paper for one citation of a draft.
+#[derive(Debug)]
+pub struct Checked {
+    pub claim: String,
+    /// The paper's own words, or nothing.
+    pub quote: String,
+    pub verdict: Option<Verdict>,
 }
 
 #[derive(Debug, Serialize)]
@@ -290,11 +299,72 @@ impl Store {
                     claims,
                     rests_on: Vec::new(),
                 };
-                let line = report.add_line(line, Who::User.linked_by())?;
-                add(tx, &id, "line_added", &line)?;
+                // The user wrote the line, but a program read which papers it
+                // cites. So the agents may still add what it rests on.
+                let reader = Who::Agent("Draft reader");
+                let line = report.add_line(line, reader.linked_by())?;
+                line.save(tx, &id)?;
+                log(tx, &id, reader, "line_added", &line.id, &line)?;
             }
             fits(tx, &id, Who::User, MAX_SPACE)?;
             Ok(report)
+        })
+    }
+
+    /// Saves the words that were found for a draft's citations, and whether they
+    /// back the line. One that got its words in the meantime is left alone.
+    pub fn save_check(&self, report: &str, found: &[Checked]) -> Result<()> {
+        self.write(|tx| {
+            let mut loaded = load(tx, report)?;
+            for one in found {
+                let claim = loaded.claims.iter().find(|c| c.id == one.claim);
+                if claim.is_none_or(|c| !c.quote.trim().is_empty()) {
+                    continue;
+                }
+                if !one.quote.trim().is_empty() {
+                    let claim = loaded.set_quote(&one.claim, &one.quote)?;
+                    claim.save(tx, report)?;
+                    let who = Who::Agent("Extractor");
+                    log(tx, report, who, "quote_added", &claim.id, &claim)?;
+                }
+                if let Some(verdict) = one.verdict {
+                    let review = Review {
+                        verdict,
+                        origin: None,
+                        disputed_by: Vec::new(),
+                    };
+                    let claim = loaded.set_review(&one.claim, review)?;
+                    claim.save(tx, report)?;
+                    let who = Who::Agent("Skeptic");
+                    log(tx, report, who, "claim_checked", &claim.id, &claim)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Saves which earlier lines each line rests on. A link that the user set
+    /// stays, and so does what a line cites.
+    pub fn save_links(&self, report: &str, links: Vec<(String, Vec<String>)>) -> Result<()> {
+        self.write(|tx| {
+            let mut loaded = load(tx, report)?;
+            for (id, rests_on) in links {
+                let Some(line) = loaded.lines.iter().find(|l| l.id == id) else {
+                    continue;
+                };
+                if line.linked_by == LinkedBy::User || line.rests_on == rests_on {
+                    continue;
+                }
+                let links = Links {
+                    claims: line.claims.clone(),
+                    rests_on,
+                };
+                let line = loaded.set_links(&id, links, LinkedBy::Agent)?;
+                line.save(tx, report)?;
+                let who = Who::Agent("Analyst");
+                log(tx, report, who, "links_set", &line.id, &line)?;
+            }
+            Ok(())
         })
     }
 
@@ -610,7 +680,8 @@ impl Item for Claim {
         tx.execute(
             "INSERT INTO claims (report_id, id, source_id, text, quote, found_at, review)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (report_id, id) DO UPDATE SET review = excluded.review",
+             ON CONFLICT (report_id, id) DO UPDATE SET
+                 quote = excluded.quote, review = excluded.review",
             params![
                 report,
                 self.id,
@@ -1038,6 +1109,7 @@ fn redo(
             };
             r.add_claim(new, &c.found_at)
         }),
+        "quote_added" => same(entry, |c: Claim| r.set_quote(target, &c.quote)),
         "claim_checked" => same(entry, |c: Claim| {
             r.set_review(target, c.review.ok_or_else(wrong)?)
         }),

@@ -2,6 +2,7 @@
 //! README in this folder.
 
 mod alerts;
+mod check;
 mod daily;
 mod jobs;
 mod limits;
@@ -46,6 +47,7 @@ where
         .route("/api/runs/{run}/resume", post(resume::<T, H>))
         .route("/api/runs/{run}/search-again", post(search_again::<T, H>))
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
+        .route("/api/reports/{report}/check", post(check_draft::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
         .with_state(jobs)
         .merge(
@@ -113,6 +115,18 @@ async fn forgot(
         .try_send(who.email)
         .map_err(|_| Error::TooManyTries)?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn check_draft<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    Path(report): Path<String>,
+) -> Started
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    started(jobs.check_draft(me, report).await?)
 }
 
 async fn save_draft<T, H>(

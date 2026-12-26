@@ -17,6 +17,8 @@ pub enum JobKind {
     Report,
     /// Finds new proof for the fallen lines of a report.
     Repair,
+    /// Checks a saved draft against the papers it cites.
+    Check,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
