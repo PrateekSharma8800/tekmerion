@@ -49,13 +49,16 @@ pub struct SecondSearch {
 
 /// For each line that has one paper, looks for another one. `private_ai` must
 /// say that the providers don't train on what we send, when the report is the
-/// user's own draft.
+/// user's own draft. `searched` are the lines that had a turn before, the
+/// latest first. Those that waited longest go first now, so asking again gets
+/// to every line.
 pub async fn find_second<T: Transport, S: Search>(
     models: &Models<T>,
     search: &S,
     record: &Record,
     report_id: &str,
     private_ai: bool,
+    searched: &[String],
 ) -> Result<SecondSearch, Error> {
     let report = record.get(report_id).map_err(failed)?;
     if report.kind == core::Kind::Draft && !private_ai {
@@ -64,6 +67,11 @@ pub async fn find_second<T: Transport, S: Search>(
         ));
     }
     let mut waiting = one_paper(&report);
+    // Stable, so the heaviest paper still comes first among the new ones.
+    waiting.sort_by_key(|line| {
+        let ago = searched.iter().position(|s| s == line);
+        std::cmp::Reverse(ago.unwrap_or(usize::MAX))
+    });
     let left = waiting.split_off(waiting.len().min(SECOND_LINES));
 
     let mut lines = Vec::new();
@@ -199,8 +207,9 @@ async fn second_for<T: Transport, S: Search>(
         let twice = !title.is_empty() && titles.contains(&title);
         if !retracted && !out && !twice && independent(&report, line_id, &id, &source.title) {
             usable.push((source.id.clone(), id));
-            titles.push(title);
         }
+        // Kept for one that is retracted too, so its copy is not offered.
+        titles.push(title);
     }
     let mut candidates = Vec::new();
     for claim in claims.iter().filter(|c| fits(c)) {

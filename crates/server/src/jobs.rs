@@ -198,6 +198,21 @@ impl Store {
         })
     }
 
+    /// What earlier jobs of this kind found for the report. Newest first.
+    pub fn found_before(&self, kind: JobKind, report: &str) -> Result<Vec<Value>> {
+        let db = self.db();
+        let mut query = db.prepare(
+            "SELECT found FROM jobs WHERE report_id = ?1 AND kind = ?2 AND found IS NOT NULL
+             ORDER BY rowid DESC",
+        )?;
+        let rows = query.query_map([report, &word(&kind)?], |r| r.get::<_, String>(0))?;
+        let mut all = Vec::new();
+        for found in rows {
+            all.push(serde_json::from_str(&found?)?);
+        }
+        Ok(all)
+    }
+
     /// Jobs that were going when the program stopped. Oldest first.
     pub fn unfinished_jobs(&self) -> Result<Vec<Job>> {
         let sql = format!(

@@ -8,6 +8,7 @@ use agents::{
     find_second, plan, publish_for,
 };
 use search::{Discovery, Fetch, Library, MANY, Researcher};
+use serde_json::Value;
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
 use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
 use tokio::sync::Semaphore;
@@ -394,7 +395,13 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
 
         if let (JobKind::Second, Some(report)) = (job.kind, &job.report) {
             let (models, search) = (&self.team.models, &self.team.search);
-            let found = find_second(models, search, &self.store, report, self.private_ai).await?;
+            let before = self
+                .store
+                .found_before(JobKind::Second, report)
+                .map_err(store)?;
+            let had = had_a_turn(&before);
+            let found =
+                find_second(models, search, &self.store, report, self.private_ai, &had).await?;
             let ids = serde_json::to_value(&found).map_err(|e| Error::Store(e.to_string()))?;
             self.store.set_found(id, &ids).map_err(store)?;
             let say = second_said(&found);
@@ -457,6 +464,17 @@ impl<T: Transport, H> Drop for Watch<'_, T, H> {
     }
 }
 
+/// The lines earlier searches looked at, the latest first.
+fn had_a_turn(before: &[Value]) -> Vec<String> {
+    let lines = before
+        .iter()
+        .filter_map(|found| found["lines"].as_array())
+        .flat_map(|lines| lines.iter().rev());
+    lines
+        .filter_map(|l| Some(l["line"].as_str()?.to_string()))
+        .collect()
+}
+
 /// What the search for a second paper found, in words.
 fn second_said(found: &SecondSearch) -> String {
     let lines = |which: fn(&Second) -> bool| {
@@ -474,7 +492,7 @@ fn second_said(found: &SecondSearch) -> String {
             lines(|l| l.backs.is_empty() && l.against.is_empty()),
             "Found nothing for",
         ),
-        (found.left.join(", "), "Not searched, over the limit:"),
+        (found.left.join(", "), "Ask again to search for"),
     ] {
         if !lines.is_empty() {
             say.push(format!("{what} {lines}."));
@@ -507,5 +525,22 @@ fn kind(error: &Error) -> &'static str {
         Error::Api(_) => "a job failed: a service did not answer",
         Error::BadReply(_) => "a job failed: an AI answer could not be used",
         Error::Store(_) => "a job failed: the database",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lines_searched_before_are_listed_from_the_latest() {
+        let search = |lines: &[&str]| {
+            let lines: Vec<Value> = lines.iter().map(|l| json!({ "line": l })).collect();
+            json!({ "lines": lines, "left": [] })
+        };
+        // The newest search comes first, and its last line was the latest.
+        let before = [search(&["l4", "l1"]), search(&["l1", "l2", "l3"])];
+        assert_eq!(had_a_turn(&before), ["l1", "l4", "l3", "l2", "l1"]);
     }
 }
