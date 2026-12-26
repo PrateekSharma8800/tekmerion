@@ -142,7 +142,9 @@ async fn lines_on_the_heaviest_paper_come_first_and_nothing_is_linked() {
         stances(&["neither", "neither"]),
         stances(&["backs", "neither"]),
     ]);
-    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    let out = find_second(&m, &search, &record, &id, false, &[])
+        .await
+        .unwrap();
 
     let order: Vec<&str> = out.lines.iter().map(|l| l.line.as_str()).collect();
     assert_eq!(order, ["l2", "l3", "l1"]);
@@ -179,7 +181,9 @@ async fn a_retracted_paper_and_the_lines_own_paper_are_not_offered() {
     // Only `l2` and `l3` are asked, about `c`. The retracted paper costs no
     // request, and `l4` has nothing left to ask about.
     let m = models(vec![stances(&["backs"]), stances(&["backs"])]);
-    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    let out = find_second(&m, &search, &record, &id, false, &[])
+        .await
+        .unwrap();
     let l4 = out.lines.iter().find(|l| l.line == "l4").unwrap();
     assert!(l4.backs.is_empty() && l4.against.is_empty(), "{l4:?}");
     // `l2` is offered `c`, and never the retracted paper.
@@ -198,7 +202,7 @@ async fn a_paper_that_says_nothing_about_the_line_is_not_saved() {
     for _ in 0..3 {
         replies.extend([reviews(1), stances(&["neither"])]);
     }
-    let out = find_second(&models(replies), &search, &record, &id, false)
+    let out = find_second(&models(replies), &search, &record, &id, false, &[])
         .await
         .unwrap();
     assert!(
@@ -218,7 +222,7 @@ async fn one_check_searches_only_a_few_lines() {
     // One of `l4`'s papers goes, so four lines have one paper.
     record.cross_out(&id, "s3", true, Who::User).unwrap();
     let search = papers(Vec::new());
-    let out = find_second(&models(Vec::new()), &search, &record, &id, false)
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false, &[])
         .await
         .unwrap();
     assert_eq!(out.lines.len(), SECOND_LINES);
@@ -234,7 +238,7 @@ async fn a_private_draft_is_not_searched_without_private_ai() {
         .unwrap()
         .id;
     let search = papers(Vec::new());
-    let out = find_second(&models(Vec::new()), &search, &record, &id, false).await;
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false, &[]).await;
     assert!(out.is_err());
     assert!(search.asked.lock().unwrap().is_empty());
 }
@@ -249,7 +253,9 @@ async fn a_preprint_of_the_lines_own_paper_is_not_offered() {
         ..papers(vec![("p", false)])
     };
     let m = models(vec![reviews(1), stances(&["backs"])]);
-    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    let out = find_second(&m, &search, &record, &id, false, &[])
+        .await
+        .unwrap();
     let backed: Vec<&str> = out
         .lines
         .iter()
@@ -278,7 +284,7 @@ async fn a_paper_the_record_knows_is_retracted_is_not_offered() {
         ..papers(vec![("c", false)])
     };
     let before = record.get(&id).unwrap().claims.len();
-    let out = find_second(&models(Vec::new()), &search, &record, &id, false)
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false, &[])
         .await
         .unwrap();
     assert!(out.lines.iter().all(|l| l.backs.is_empty()));
@@ -297,7 +303,9 @@ async fn a_paper_that_repeats_another_one_found_is_not_one_more() {
         stances(&["neither", "neither"]),
         stances(&["neither", "neither"]),
     ]);
-    let out = find_second(&m, &search, &record, &id, false).await.unwrap();
+    let out = find_second(&m, &search, &record, &id, false, &[])
+        .await
+        .unwrap();
     assert_eq!(out.lines[0].backs, ["c4"]);
     // The record says whom the other one repeats.
     let after = record.get(&id).unwrap();
@@ -310,7 +318,7 @@ async fn two_papers_where_one_repeats_the_other_are_one() {
     let record = Record::in_memory().unwrap();
     let id = report(&record);
     let search = papers(Vec::new());
-    let before = find_second(&models(Vec::new()), &search, &record, &id, false)
+    let before = find_second(&models(Vec::new()), &search, &record, &id, false, &[])
         .await
         .unwrap();
     assert!(before.lines.iter().all(|l| l.line != "l4"));
@@ -321,7 +329,7 @@ async fn two_papers_where_one_repeats_the_other_are_one() {
         disputed_by: Vec::new(),
     };
     record.set_review(&id, "c3", review, Who::User).unwrap();
-    let out = find_second(&models(Vec::new()), &search, &record, &id, false)
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false, &[])
         .await
         .unwrap();
     let searched: Vec<&str> = out.lines.iter().map(|l| l.line.as_str()).collect();
@@ -329,4 +337,42 @@ async fn two_papers_where_one_repeats_the_other_are_one() {
         searched.contains(&"l4") || out.left.iter().any(|l| l == "l4"),
         "{out:?}"
     );
+}
+
+#[tokio::test]
+async fn a_line_that_was_searched_waits_for_the_others() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    let search = papers(Vec::new());
+    for (searched, order) in [
+        (vec![], ["l2", "l3", "l1"]),
+        (vec!["l3", "l2"], ["l1", "l2", "l3"]),
+        // All had a turn, so the one that waited longest goes first.
+        (vec!["l1", "l3", "l2"], ["l2", "l3", "l1"]),
+        (vec!["l2", "l1", "l3", "l2"], ["l3", "l1", "l2"]),
+    ] {
+        let searched: Vec<String> = searched.into_iter().map(String::from).collect();
+        let m = models(Vec::new());
+        let out = find_second(&m, &search, &record, &id, false, &searched);
+        let lines = out.await.unwrap().lines;
+        let lines: Vec<&str> = lines.iter().map(|l| l.line.as_str()).collect();
+        assert_eq!(lines, order, "{searched:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_of_a_retracted_paper_is_not_offered() {
+    let record = Record::in_memory().unwrap();
+    let id = report(&record);
+    // The journal's paper has the notice, and the preprint has none.
+    let search = Papers {
+        title: Some("Tests help memory"),
+        ..papers(vec![("journal", true), ("preprint", false)])
+    };
+    let before = record.get(&id).unwrap().claims.len();
+    let out = find_second(&models(Vec::new()), &search, &record, &id, false, &[])
+        .await
+        .unwrap();
+    assert!(out.lines.iter().all(|l| l.backs.is_empty()), "{out:?}");
+    assert_eq!(record.get(&id).unwrap().claims.len(), before);
 }

@@ -30,7 +30,7 @@ A run is work the agents do for a user. All of these need a session (see `crates
 2. The user approves it with `PUT .../plan`. Ask for the run every few seconds to show progress. `run.state` has the step.
 3. At `state: done`, `report` is the id of the report, which works like any other.
 4. After a source is crossed out, `POST .../repairs`. The Writer first tries the claims already saved. If they aren't enough, the agents search for new papers. The new wording is saved as a suggestion, and the line itself never changes. `message` names the lines nothing was found for.
-5. `POST .../second` searches for up to 3 lines, those on the heaviest paper first. When it is done, `found` on the run has the claims for each line, and `message` says the same in words. Nothing is linked: add a claim with `PUT .../lines/{id}/links`.
+5. `POST .../second` searches for up to 3 lines, those on the heaviest paper first. Asking again goes on with the ones in `left`. When it is done, `found` on the run has the claims for each line, and `message` says the same in words. Nothing is linked: add a claim with `PUT .../lines/{id}/links`.
 
    ```json
    {"lines": [{"line": "l1", "backs": ["c2"], "against": []}], "left": ["l4"]}
