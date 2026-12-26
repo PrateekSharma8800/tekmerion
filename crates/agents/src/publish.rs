@@ -355,7 +355,11 @@ fn add_findings(
 }
 
 /// Saves a paper with what is known about it, and says so if it was not read.
-fn save_source(record: &Record, report_id: &str, source: &Source) -> Result<String, Error> {
+pub(crate) fn save_source(
+    record: &Record,
+    report_id: &str,
+    source: &Source,
+) -> Result<String, Error> {
     let bare = core::NewSource {
         title: match cut(&source.title) {
             blank if blank.is_empty() => "Untitled".into(),
@@ -412,7 +416,7 @@ fn fits(claim: &Claim) -> bool {
         && claim.quote.chars().count() <= MAX_TEXT
 }
 
-fn verdict(verdict: Verdict) -> core::Verdict {
+pub(crate) fn verdict(verdict: Verdict) -> core::Verdict {
     match verdict {
         Verdict::Supported => core::Verdict::Supported,
         Verdict::NotSupported => core::Verdict::NotSupported,
@@ -421,11 +425,11 @@ fn verdict(verdict: Verdict) -> core::Verdict {
 }
 
 /// A long title is only a name, so it can be shortened.
-fn cut(title: &str) -> String {
+pub(crate) fn cut(title: &str) -> String {
     title.trim().chars().take(MAX_TITLE).collect()
 }
 
-fn failed(error: server::Error) -> Error {
+pub(crate) fn failed(error: server::Error) -> Error {
     Error::Store(error.to_string())
 }
 
