@@ -262,7 +262,7 @@ fn fallen(report: &core::Report) -> Vec<String> {
         .collect()
 }
 
-fn claims_of(report: &core::Report) -> Vec<Claim> {
+pub(crate) fn claims_of(report: &core::Report) -> Vec<Claim> {
     let review = |claim: &core::Claim| {
         let review = claim.review.as_ref()?;
         Some(crate::record::Review {
@@ -314,20 +314,18 @@ async fn review_new<T: Transport>(
     outcome
 }
 
-/// Saves what a search found, without saving a paper or a quote twice.
-fn add_findings(
+/// Saves what a search found, without saving a paper or a quote twice. Returns
+/// the record's id for each paper, by the id the search gave it.
+pub(crate) fn add_findings(
     record: &Record,
     report_id: &str,
     sources: &[Source],
     claims: &[Claim],
-) -> Result<(), Error> {
+) -> Result<HashMap<String, String>, Error> {
     let report = record.get(report_id).map_err(failed)?;
     let mut ids = HashMap::new();
     for source in sources {
-        let known = report.sources.iter().find(|s| {
-            (s.doi.is_some() && s.doi == source.doi) || (s.url.is_some() && s.url == source.url)
-        });
-        let id = match known {
+        let id = match known(&report, source) {
             Some(s) => {
                 save_notice(record, report_id, &s.id, source)?;
                 s.id.clone()
@@ -351,7 +349,17 @@ fn add_findings(
             .add_claim(report_id, new, Who::Agent("Extractor"))
             .map_err(failed)?;
     }
-    Ok(())
+    Ok(ids
+        .into_iter()
+        .map(|(found, saved)| (found.to_string(), saved))
+        .collect())
+}
+
+/// The report's own entry for a paper a search found, if it has one.
+pub(crate) fn known<'a>(report: &'a core::Report, source: &Source) -> Option<&'a core::Source> {
+    report.sources.iter().find(|s| {
+        (s.doi.is_some() && s.doi == source.doi) || (s.url.is_some() && s.url == source.url)
+    })
 }
 
 /// Saves a paper with what is known about it, and says so if it was not read.
@@ -410,7 +418,7 @@ fn save_notice(record: &Record, report_id: &str, id: &str, source: &Source) -> R
     Ok(())
 }
 
-fn fits(claim: &Claim) -> bool {
+pub(crate) fn fits(claim: &Claim) -> bool {
     !claim.text.trim().is_empty()
         && claim.text.chars().count() <= MAX_TEXT
         && claim.quote.chars().count() <= MAX_TEXT
