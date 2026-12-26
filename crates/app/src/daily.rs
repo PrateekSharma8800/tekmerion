@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agents::Transport;
-use search::Fetch;
+use search::{Fetch, MANY};
 use server::{Store, Who, run as blocking};
 use tekmerion_core::Notice;
 use tokio::sync::mpsc::Receiver;
@@ -84,29 +84,33 @@ where
     let watched = blocking(store.clone(), |s| s.watched()).await?;
     let mut answers = 0;
     // Sorted by DOI, so a paper in many reports is asked about once.
-    for same in watched.chunk_by(|a, b| a.doi == b.doi) {
-        let found = jobs.check(&same[0].doi).await;
-        if found == Notice::NotChecked {
-            continue;
-        }
-        answers += 1;
-        for one in same {
-            // "Not in Crossref" says nothing new about a paper it had before.
-            let new = found != one.notice
-                && (found != Notice::NotFound || one.notice == Notice::NotChecked);
-            if !new {
+    let papers: Vec<_> = watched.chunk_by(|a, b| a.doi == b.doi).collect();
+    for some in papers.chunks(MANY) {
+        let dois: Vec<String> = some.iter().map(|same| same[0].doi.clone()).collect();
+        let found = jobs.check_many(&dois).await;
+        for (same, found) in some.iter().zip(found) {
+            if found == Notice::NotChecked {
                 continue;
             }
-            let one = one.clone();
-            let save = move |s: Store| {
-                let who = Who::Agent("Daily check");
-                match s.recheck(&one.report, &one.source, found, who) {
-                    // Deleted while we asked.
-                    Err(server::Error::Problem(_)) => Ok(()),
-                    done => done,
+            answers += 1;
+            for one in same.iter() {
+                // "Not in Crossref" says nothing new about a paper it had before.
+                let new = found != one.notice
+                    && (found != Notice::NotFound || one.notice == Notice::NotChecked);
+                if !new {
+                    continue;
                 }
-            };
-            blocking(store.clone(), save).await?;
+                let one = one.clone();
+                let save = move |s: Store| {
+                    let who = Who::Agent("Daily check");
+                    match s.recheck(&one.report, &one.source, found, who) {
+                        // Deleted while we asked.
+                        Err(server::Error::Problem(_)) => Ok(()),
+                        done => done,
+                    }
+                };
+                blocking(store.clone(), save).await?;
+            }
         }
     }
     if answers == 0 && !watched.is_empty() {

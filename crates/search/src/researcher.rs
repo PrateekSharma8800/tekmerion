@@ -48,6 +48,12 @@ impl<H: Fetch, T: Transport> Researcher<H, T> {
         notice(self.crossref.check(&self.http, Some(doi)).await)
     }
 
+    /// [`Self::check`] for many papers, with far fewer requests.
+    pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {
+        let found = self.crossref.check_many(&self.http, dois).await;
+        found.into_iter().map(notice).collect()
+    }
+
     /// What Crossref said about a source. `Source` only holds "retracted or not",
     /// so the screen needs this to show "not checked".
     pub fn status(&self, source_id: &str) -> Option<Status> {

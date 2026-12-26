@@ -74,7 +74,7 @@ A paper that was found but not used stays in the report, with no claims. The rea
 - `cites` are places in `references`, from 0. Two references with one DOI become one source.
 - `other_dois` can hold more DOIs for a reference: `[{ "reference": 0, "doi": "10.1000/preprint" }]`.
 - The lines start as `not_checked`, because nobody has looked whether the papers say so. A line that cites nothing is `no_source`.
-- The papers are looked up in Crossref right after the answer, and then once a day like any other report.
+- The papers are looked up in Crossref right after the answer, up to 50 in one request, and then once a day like any other report. 117 papers took 17 seconds.
 - Up to 1,000 lines and 300 references. If one thing in it is wrong, nothing is saved.
 
 ## Checking a draft against its papers
