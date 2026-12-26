@@ -53,6 +53,10 @@ Every path below starts with `/api/reports`.
 | `GET /{report}/standing`: what stands, falls, needs a check or was never checked | |
 | `GET /{report}/leaning`: for each source, the lines that would fall or need a check without it. The heaviest source comes first | |
 | `GET /{report}/changes`: what this draft changed since the one it replaces: new, changed and missing lines and papers, and lines that stand differently now. `null` if it replaces none | |
+| `PUT /{report}/share`: makes a link, or gives the one there is: `key`, `made_at`. `GET` shows it, or `null` | |
+| `DELETE /{report}/share`: the link stops working at once | |
+| `GET /{report}/comments`: what people with the link wrote, oldest first | |
+| `DELETE /{report}/comments/{n}` | |
 | `POST /{report}/sources` | `title`, and if known `authors`, `year`, `doi`, `url` |
 | `PUT /{report}/sources/{id}/notice` | `notice`, `date` |
 | `PUT /{report}/sources/{id}/includes` | `includes`: sources this one already counts |
@@ -65,6 +69,13 @@ Every path below starts with `/api/reports`.
 | `PUT /{report}/lines/{id}/dropped` | `dropped` |
 
 `POST /api/saved-runs` takes such a file and opens it as a new report. `GET /health` answers `ok`.
+
+Someone with the link needs no account. They send its key as `Authorization: Bearer <key>`:
+
+| Method and path | Body |
+|---|---|
+| `GET /api/shared`: the `report`, its `standing` and its `comments` | |
+| `POST /api/shared/comments`: comment on a line | `line`, `name`, `text` |
 
 An error looks like `{ "error": "there is no claim c9" }`.
 
@@ -79,6 +90,14 @@ An error looks like `{ "error": "there is no claim c9" }`.
 - A line's text never changes. A new wording is saved next to it as a suggestion.
 - Every change adds a row to the log. The database refuses to edit those rows, and deletes them only together with the whole report.
 - Deleting a report deletes the draft, the quotes, the log and what the agents saved while they worked on it, and overwrites the space they took in the file. A saved run that someone downloaded is theirs to delete. Backups keep it for up to 7 days.
+
+## Sharing
+
+- The link for the website is `<website>/shared#<key>`. What is after `#` is not sent to any server, so the page has to read it and put it in the header.
+- The link shows the report as it is now, not the log, and not whose it is. Nothing can be changed with it.
+- `name` is what they typed. Nobody checks who they are, so the page must not make it look verified.
+- After `DELETE`, a new `PUT` makes a new key. The comments stay with the report until the user deletes them.
+- Comments are not part of the record: they are not in the log or in a saved run. A report can have 200, and they count towards the owner's space.
 
 ## Saved runs
 
