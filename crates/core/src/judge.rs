@@ -142,6 +142,12 @@ impl Report {
                 list.push(claim.source_id.clone());
             }
         }
+        // Most lines rest on no other, so they don't need to look.
+        let earlier = if line.rests_on.is_empty() {
+            &[]
+        } else {
+            earlier
+        };
         let under: Vec<&Standing> = earlier
             .iter()
             .filter(|s| line.rests_on.contains(&s.line) && s.state != State::Stands)
@@ -243,11 +249,11 @@ impl Report {
     }
 
     fn claim(&self, id: &str) -> Option<&Claim> {
-        self.claims.iter().find(|c| c.id == id)
+        find(&self.claims, id, |c| &c.id)
     }
 
     fn source(&self, id: &str) -> Option<&Source> {
-        self.sources.iter().find(|s| s.id == id)
+        find(&self.sources, id, |s| &s.id)
     }
 
     fn bad(&self, id: &str) -> bool {
@@ -262,4 +268,14 @@ impl Report {
         self.source(id)
             .is_some_and(|s| s.notice == Notice::Retracted)
     }
+}
+
+/// `s12` is nearly always the 12th, so that place is tried before a search.
+/// Judging a long draft looks up millions of these.
+fn find<'a, T>(items: &'a [T], id: &str, id_of: impl Fn(&T) -> &String) -> Option<&'a T> {
+    id.get(1..)
+        .and_then(|n| n.parse::<usize>().ok()?.checked_sub(1))
+        .and_then(|at| items.get(at))
+        .filter(|item| id_of(item) == id)
+        .or_else(|| items.iter().find(|item| id_of(item) == id))
 }

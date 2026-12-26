@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex};
 use agents::{
     Error, Models, Run, State, Team, Tier, Transport, advance, find_proof, plan, publish_for,
 };
-use search::{Discovery, Fetch, Researcher};
+use search::{Discovery, Fetch, Library, Researcher};
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
 use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
 use crate::alerts::Alerts;
+use crate::check::check;
 use crate::limits::{JOB, Limits, Metered};
 
 /// The rest wait in the order they came. A user has one job at a time, so one
@@ -39,6 +40,7 @@ pub struct Jobs<T: Transport, H> {
     store: Store,
     runs: agents::Store,
     team: Team<Metered<T>, Researcher<H, Metered<T>>>,
+    library: Library,
     limits: Limits,
     private_ai: bool,
     alerts: Arc<Alerts>,
@@ -55,6 +57,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             limits: setup.limits,
         };
         let models = Arc::new(Models::new(ai, setup.keys));
+        let library = Library::new(setup.openalex_key.clone());
         let discovery = Discovery::new(setup.openalex_key);
         Arc::new(Self {
             store,
@@ -64,6 +67,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
                 search: Researcher::new(setup.web, models, discovery),
                 writer: setup.writer,
             },
+            library,
             limits: setup.limits,
             private_ai: setup.private_ai,
             alerts: setup.alerts,
@@ -136,6 +140,29 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
                 return Err(Problem::Invalid(why.to_string()).into());
             }
             s.start_job(&user, JobKind::Repair, &found.title, Some(&report))
+        };
+        let job = blocking(self.store.clone(), work).await?;
+        self.start(&job.id);
+        Ok(job)
+    }
+
+    /// Checks each line of a saved draft against the papers it cites.
+    pub async fn check_draft(self: &Arc<Self>, user: User, report: String) -> server::Result<Job> {
+        let private_ai = self.private_ai;
+        let work = move |s: Store| {
+            let found = s.get(&report)?;
+            let no = |why: &str| Err(Problem::Invalid(why.to_string()).into());
+            if found.kind != Kind::Draft {
+                return no("only a draft can be checked against its papers");
+            }
+            if found.saved_run.is_some() {
+                return no("a saved run is a copy of the past, so it can't be checked again");
+            }
+            if !private_ai {
+                return no("a private draft can't go to the free AI we use now, \
+                    so its lines can't be checked against the papers yet");
+            }
+            s.start_job(&user, JobKind::Check, &found.title, Some(&report))
         };
         let job = blocking(self.store.clone(), work).await?;
         self.start(&job.id);
@@ -322,6 +349,20 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             });
             let message = message.as_deref();
             self.store.finish_job(id, report, message).map_err(store)?;
+            return Ok((JobState::Done, None));
+        }
+
+        if let (JobKind::Check, Some(report)) = (job.kind, &job.report) {
+            // It may have been switched off since the job was made.
+            if !self.private_ai {
+                let why = "a private draft can't go to the free AI we use now";
+                return Err(Error::Api(why.into()));
+            }
+            let (models, web) = (&self.team.models, self.team.search.web());
+            let say = check(models, &self.library, web, &self.store, id, report).await?;
+            self.store
+                .finish_job(id, report, say.as_deref())
+                .map_err(store)?;
             return Ok((JobState::Done, None));
         }
 

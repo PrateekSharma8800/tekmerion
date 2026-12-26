@@ -6,7 +6,9 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use server::{Store, Who, app};
-use tekmerion_core::{Kind, NewClaim, NewLine, NewSource, Review, Suggestion, Verdict};
+use tekmerion_core::{
+    CitedLine, Kind, NewClaim, NewDraft, NewLine, NewSource, Notice, Review, Suggestion, Verdict,
+};
 use tower::ServiceExt;
 
 async fn send(
@@ -392,6 +394,67 @@ fn a_user_has_a_limit_on_reports() {
     );
     store.delete(&last).unwrap();
     assert!(one_more().is_ok());
+}
+
+#[test]
+fn a_user_has_a_limit_on_space() {
+    let store = Store::in_memory().unwrap();
+    let me = store.sign_up("me@test.in", "a long password").unwrap();
+    let other = store.sign_up("other@test.in", "a long password").unwrap();
+    let draft = || NewDraft {
+        title: "Long".into(),
+        lines: vec![
+            CitedLine {
+                text: "लंबी line ".repeat(20),
+                cites: vec![0],
+            };
+            1000
+        ],
+        references: vec![NewSource {
+            title: "A".into(),
+            ..NewSource::default()
+        }],
+    };
+    let small = NewDraft {
+        lines: draft().lines[..1].to_vec(),
+        ..draft()
+    };
+    let small = store.save_draft(&me, small).unwrap().id;
+    let mut saved = 1;
+    while store.save_draft(&me, draft()).is_ok() {
+        saved += 1;
+        assert!(saved < 20, "there is no limit");
+    }
+    assert_eq!(store.list_for(&me).unwrap().len(), saved, "half a draft");
+    assert!(store.save_draft(&other, draft()).is_ok());
+
+    // They can still work on what they have, but not for ever.
+    let work = || {
+        let new = NewLine {
+            text: "long ".repeat(300),
+            claims: vec![],
+            rests_on: vec![],
+        };
+        store.add_line(&small, new, Who::User)
+    };
+    work().unwrap();
+    assert!((0..2000).any(|_| work().is_err()), "there is no limit");
+    assert!(
+        store
+            .start_job(&me, server::JobKind::Report, "Does it help?", None)
+            .is_err()
+    );
+    // News about a paper still gets in.
+    let news = Who::Agent("Daily check");
+    store
+        .recheck(&small, "s1", Notice::Retracted, news)
+        .unwrap();
+    assert_eq!(store.news_for(&me).unwrap().len(), 1);
+
+    for report in store.list_for(&me).unwrap() {
+        store.delete(&report.id).unwrap();
+    }
+    assert!(store.save_draft(&me, draft()).is_ok());
 }
 
 #[test]

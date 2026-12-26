@@ -37,6 +37,11 @@ impl<H: Fetch, T: Transport> Researcher<H, T> {
         }
     }
 
+    /// The way to the network that the searches use.
+    pub fn web(&self) -> &H {
+        &self.http
+    }
+
     /// Asks Crossref about one DOI, in turn with the searches, so together they
     /// stay under its limit.
     pub async fn check(&self, doi: &str) -> Notice {

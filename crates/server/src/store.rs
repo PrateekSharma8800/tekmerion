@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tekmerion_core::{
     Claim, Kind, Line, LinkedBy, Links, NewClaim, NewDraft, NewLine, NewSource, Notice, Problem,
-    Report, Review, Source, Suggestion,
+    Report, Review, Source, Suggestion, Verdict,
 };
 
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -25,6 +25,7 @@ const STEPS: [&str; 7] = [
     include_str!("jobs.sql"),
     include_str!("news.sql"),
     include_str!("resets.sql"),
+    include_str!("space.sql"),
 ];
 
 #[derive(Debug)]
@@ -111,6 +112,15 @@ impl Who<'_> {
     }
 }
 
+/// What was found in a paper for one citation of a draft.
+#[derive(Debug)]
+pub struct Checked {
+    pub claim: String,
+    /// The paper's own words, or nothing.
+    pub quote: String,
+    pub verdict: Option<Verdict>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Summary {
     pub id: String,
@@ -150,6 +160,11 @@ const MAX_LINES: usize = 1_000;
 const MAX_REFERENCES: usize = 300;
 /// One user's reports, so nobody can fill the disk for everyone.
 const MAX_REPORTS: i64 = 100;
+/// In bytes, for all of one user's reports: two of the longest drafts, or about
+/// 40 usual ones. Past it nothing new can be saved, but there is some more room
+/// for work on what they have.
+const MAX_SPACE: i64 = 5 * 1024 * 1024;
+const MORE_SPACE: i64 = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
@@ -222,6 +237,7 @@ impl Store {
             let report = Report::new(id, kind, title, &now(tx)?)?;
             insert_report(tx, &report, owner)?;
             log(tx, &report.id, who, "report_created", &report.id, &report)?;
+            fits(tx, &report.id, who, MAX_SPACE)?;
             Ok(report)
         })
     }
@@ -283,10 +299,72 @@ impl Store {
                     claims,
                     rests_on: Vec::new(),
                 };
-                let line = report.add_line(line, Who::User.linked_by())?;
-                add(tx, &id, "line_added", &line)?;
+                // The user wrote the line, but a program read which papers it
+                // cites. So the agents may still add what it rests on.
+                let reader = Who::Agent("Draft reader");
+                let line = report.add_line(line, reader.linked_by())?;
+                line.save(tx, &id)?;
+                log(tx, &id, reader, "line_added", &line.id, &line)?;
             }
+            fits(tx, &id, Who::User, MAX_SPACE)?;
             Ok(report)
+        })
+    }
+
+    /// Saves the words that were found for a draft's citations, and whether they
+    /// back the line. One that got its words in the meantime is left alone.
+    pub fn save_check(&self, report: &str, found: &[Checked]) -> Result<()> {
+        self.write(|tx| {
+            let mut loaded = load(tx, report)?;
+            for one in found {
+                let claim = loaded.claims.iter().find(|c| c.id == one.claim);
+                if claim.is_none_or(|c| !c.quote.trim().is_empty()) {
+                    continue;
+                }
+                if !one.quote.trim().is_empty() {
+                    let claim = loaded.set_quote(&one.claim, &one.quote)?;
+                    claim.save(tx, report)?;
+                    let who = Who::Agent("Extractor");
+                    log(tx, report, who, "quote_added", &claim.id, &claim)?;
+                }
+                if let Some(verdict) = one.verdict {
+                    let review = Review {
+                        verdict,
+                        origin: None,
+                        disputed_by: Vec::new(),
+                    };
+                    let claim = loaded.set_review(&one.claim, review)?;
+                    claim.save(tx, report)?;
+                    let who = Who::Agent("Skeptic");
+                    log(tx, report, who, "claim_checked", &claim.id, &claim)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Saves which earlier lines each line rests on. A link that the user set
+    /// stays, and so does what a line cites.
+    pub fn save_links(&self, report: &str, links: Vec<(String, Vec<String>)>) -> Result<()> {
+        self.write(|tx| {
+            let mut loaded = load(tx, report)?;
+            for (id, rests_on) in links {
+                let Some(line) = loaded.lines.iter().find(|l| l.id == id) else {
+                    continue;
+                };
+                if line.linked_by == LinkedBy::User || line.rests_on == rests_on {
+                    continue;
+                }
+                let links = Links {
+                    claims: line.claims.clone(),
+                    rests_on,
+                };
+                let line = loaded.set_links(&id, links, LinkedBy::Agent)?;
+                line.save(tx, report)?;
+                let who = Who::Agent("Analyst");
+                log(tx, report, who, "links_set", &line.id, &line)?;
+            }
+            Ok(())
         })
     }
 
@@ -440,6 +518,7 @@ impl Store {
                 &report.id,
                 &run.saved_at,
             )?;
+            fits(tx, &report.id, who, MAX_SPACE)?;
             Ok(report)
         })
     }
@@ -531,6 +610,7 @@ impl Store {
             let item = change(&mut loaded, &now(tx)?)?;
             item.save(tx, report)?;
             log(tx, report, who, action, item.id(), &item)?;
+            fits(tx, report, who, MAX_SPACE + MORE_SPACE)?;
             Ok(item)
         })
     }
@@ -600,7 +680,8 @@ impl Item for Claim {
         tx.execute(
             "INSERT INTO claims (report_id, id, source_id, text, quote, found_at, review)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (report_id, id) DO UPDATE SET review = excluded.review",
+             ON CONFLICT (report_id, id) DO UPDATE SET
+                 quote = excluded.quote, review = excluded.review",
             params![
                 report,
                 self.id,
@@ -838,7 +919,36 @@ pub(crate) fn room_for_one(tx: &Transaction, owner: &User) -> Result<()> {
         let why = format!("you have {MAX_REPORTS} reports, which is the most. Delete one first");
         return Err(Problem::Invalid(why).into());
     }
+    if space(tx, &owner.id)? > MAX_SPACE {
+        return Err(no_space());
+    }
     Ok(())
+}
+
+/// Called after a change, in the same step, so one that doesn't fit is undone.
+/// Agents are never stopped: what they found must not get lost.
+fn fits(tx: &Transaction, report: &str, who: Who, most: i64) -> Result<()> {
+    if !matches!(who, Who::User) {
+        return Ok(());
+    }
+    let owner: Option<String> =
+        tx.query_row("SELECT owner FROM reports WHERE id = ?1", [report], |r| {
+            r.get(0)
+        })?;
+    match owner {
+        Some(owner) if space(tx, &owner)? > most => Err(no_space()),
+        _ => Ok(()),
+    }
+}
+
+fn space(tx: &Transaction, owner: &str) -> Result<i64> {
+    let sql = "SELECT coalesce(sum(size), 0) FROM reports WHERE owner = ?1";
+    Ok(tx.query_row(sql, [owner], |r| r.get(0))?)
+}
+
+fn no_space() -> Error {
+    let why = "your reports have no room for more. Delete one first";
+    Problem::Invalid(why.to_string()).into()
 }
 
 fn insert_report(tx: &Transaction, report: &Report, owner: Option<&User>) -> Result<()> {
@@ -999,6 +1109,7 @@ fn redo(
             };
             r.add_claim(new, &c.found_at)
         }),
+        "quote_added" => same(entry, |c: Claim| r.set_quote(target, &c.quote)),
         "claim_checked" => same(entry, |c: Claim| {
             r.set_review(target, c.review.ok_or_else(wrong)?)
         }),

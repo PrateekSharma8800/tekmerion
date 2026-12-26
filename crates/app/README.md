@@ -23,6 +23,7 @@ A run is work the agents do for a user. All of these need a session (see `crates
 | `POST /api/runs/{run}/search-again`: new sources instead of the failed step | |
 | `DELETE /api/runs/{run}`: stops it and deletes it. A report it wrote stays | |
 | `POST /api/reports/{report}/repairs`: find new proof for the fallen lines | |
+| `POST /api/reports/{report}/check`: check a saved draft against the papers it cites | |
 
 1. `POST /api/runs`. The Planner makes a plan, and the run waits with `state: needs_user`.
 2. The user approves it with `PUT .../plan`. Ask for the run every few seconds to show progress. `run.state` has the step.
@@ -63,6 +64,16 @@ A paper that was found but not used stays in the report, with no claims. The rea
 - The lines start as `not_checked`, because nobody has looked whether the papers say so. A line that cites nothing is `no_source`.
 - The papers are looked up in Crossref right after the answer, and then once a day like any other report.
 - Up to 1,000 lines and 300 references. If one thing in it is wrong, nothing is saved.
+
+## Checking a draft against its papers
+
+`POST /api/reports/{report}/check` starts a run on a saved draft. It opens every paper the draft cites, looks for the exact words that back each line, and a second model checks them. The answers go into the same report, so what the user crossed out or dropped stays.
+
+- **It needs `TEKMERION_PRIVATE_AI=1`.** Without it the answer is 400, and nothing goes to an AI.
+- While it works, `message` says how many papers were read. At the end it says how many citations couldn't be checked. It never says that all is well.
+- It saves after every 5 papers. After a limit or a restart, `resume` goes on with what is left. The user can also start it again later: only what is still open is read.
+- "The paper doesn't say this" is said only when the whole paper was read. If only the abstract was free, the line stays `not_checked`.
+- Only the DOI and the link of a paper go to the libraries (OpenAlex, PubMed Central, arXiv) and to the publisher. The draft's words go only to the two AI providers.
 
 ## Checking again after a report is done
 

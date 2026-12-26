@@ -333,6 +333,19 @@ impl Report {
         Ok(claim)
     }
 
+    /// The words that were found in the source for a claim that had none. What
+    /// was said about it before was about no words, so it has to be reviewed.
+    pub fn set_quote(&mut self, claim_id: &str, quote: &str) -> Result<Claim, Problem> {
+        let quote = text("a quote", quote, MAX_TEXT)?;
+        let claim = find(&mut self.claims, claim_id, |c| &c.id)?;
+        if !claim.quote.trim().is_empty() {
+            return invalid(format!("{claim_id} already has a quote"));
+        }
+        claim.quote = quote;
+        claim.review = None;
+        Ok(claim.clone())
+    }
+
     pub fn set_review(&mut self, claim_id: &str, review: Review) -> Result<Claim, Problem> {
         known(
             "source",

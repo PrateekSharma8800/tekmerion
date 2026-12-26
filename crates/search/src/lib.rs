@@ -2,8 +2,10 @@
 
 mod arxiv;
 mod discovery;
+mod draft;
 mod extract;
 mod http;
+mod library;
 mod openalex;
 mod paper;
 mod quote;
@@ -12,8 +14,12 @@ mod retraction;
 mod text;
 
 pub use discovery::Discovery;
+pub use draft::{
+    Draft, DraftLine, DraftRef, find_dois, parse_draft, parse_refs, read_lines, split_draft,
+};
 pub use extract::extract;
 pub use http::{Fetch, Page, Web};
+pub use library::{Library, Opened};
 pub use paper::{Kind, Paper};
 pub use quote::Text;
 pub use researcher::Researcher;
