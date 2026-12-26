@@ -3,9 +3,10 @@
 //! Run from the top folder, which has `.env`:
 //! `cargo run -p agents --example score`
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use agents::{
     Answer, Error, Http, Keys, Models, Papers, Reference, Tally, TestResult, abstract_of,
@@ -26,11 +27,13 @@ struct Online {
 impl Online {
     /// What OpenAlex knows about a paper, for when its own page won't open.
     async fn work(&self, doi: &str) -> Result<serde_json::Value, String> {
-        let url = format!("https://api.openalex.org/works/doi:{doi}");
-        let mut request = self.openalex.get(url);
+        let mut url = format!("https://api.openalex.org/works/doi:{doi}");
+        // Sent the way `crates/search` sends it. Errors drop the address.
         if let Some(key) = setting("OPENALEX_API_KEY") {
-            request = request.bearer_auth(key);
+            url.push_str("?api_key=");
+            url.push_str(&key);
         }
+        let request = self.openalex.get(url);
         let reply = request.send().await.and_then(|r| r.error_for_status());
         let reply = reply.map_err(|e| e.without_url().to_string())?;
         reply.json().await.map_err(|e| e.without_url().to_string())
@@ -107,15 +110,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for text in files(&set.join("drafts"))? {
         drafts.extend(read_drafts(&text)?);
     }
+    let mut numbers = HashSet::new();
+    if let Some(twice) = drafts.iter().find(|d| !numbers.insert(d.number)) {
+        return Err(format!("two drafts are number {}", twice.number).into());
+    }
     let mut marked = HashMap::new();
     for text in files(&set.join("answers"))? {
-        marked.extend(read_answers(&text)?);
+        read_answers(&text, &drafts, &mut marked)?;
     }
 
     let papers = Online {
         web: Web::new()?,
         crossref: Crossref::default(),
-        openalex: reqwest::Client::new(),
+        openalex: reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()?,
         abstracts: Mutex::default(),
     };
     let models = Models::new(Http::default(), Keys::from_env());
@@ -157,7 +166,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        let result = compare(&record.get(&id)?, &answers);
+        let result = compare(&record.get(&id)?, &draft.references, &answers);
         println!("Draft {}: {}", draft.number, draft.title);
         show("Backed by", result.backed);
         show("Rests on", result.rests_on);

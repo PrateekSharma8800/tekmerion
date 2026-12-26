@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::Value;
 use tekmerion_core::{Report, Verdict};
 
-use crate::draft::{DraftLine, Reference};
+use crate::draft::{DraftLine, Reference, same_papers};
 
 /// One draft of the set.
 #[derive(Debug)]
@@ -65,10 +65,13 @@ pub struct TestResult {
     pub unopened: usize,
 }
 
-/// Reads every `## Draft N: title` in a file.
+/// Reads every `## Draft N: title` in a file. A row it can't place is refused,
+/// so that no line or citation is lost without anyone noticing.
 pub fn read_drafts(text: &str) -> Result<Vec<TestDraft>, String> {
     let mut drafts: Vec<TestDraft> = Vec::new();
     let mut in_references = false;
+    // Set while the next row can still belong to the last line.
+    let mut in_line = false;
     for row in text.lines().map(str::trim) {
         if let Some(rest) = row.strip_prefix("## Draft ") {
             let (number, title) = rest.split_once(':').ok_or("a draft needs `N: title`")?;
@@ -78,51 +81,77 @@ pub fn read_drafts(text: &str) -> Result<Vec<TestDraft>, String> {
                 lines: Vec::new(),
                 references: Vec::new(),
             });
-            in_references = false;
+            (in_references, in_line) = (false, false);
             continue;
         }
         let Some(draft) = drafts.last_mut() else {
             continue;
         };
-        if row == "References" {
-            in_references = true;
+        let number = draft.number;
+        let unread = || format!("draft {number}: cannot place the row `{row}`");
+        if row.is_empty() {
+            in_line = false;
+        } else if row == "References" {
+            (in_references, in_line) = (true, false);
         } else if in_references {
-            if let Some((n, rest)) = numbered(row, '[', ']') {
-                if n != draft.references.len() + 1 {
-                    return Err(format!(
-                        "draft {}: references must be in order",
-                        draft.number
-                    ));
-                }
-                draft.references.push(reference(rest));
+            let (n, rest) = numbered(row, '[', ']').ok_or_else(unread)?;
+            if n != draft.references.len() + 1 {
+                return Err(format!("draft {number}: references must be in order"));
             }
+            draft.references.push(reference(rest));
         } else if let Some((n, rest)) = numbered(row, 'L', '.') {
             if n != draft.lines.len() + 1 {
-                return Err(format!("draft {}: lines must be in order", draft.number));
+                return Err(format!("draft {number}: lines must be in order"));
             }
             draft.lines.push(DraftLine {
                 text: rest.into(),
                 cites: Vec::new(),
             });
+            in_line = true;
+        } else {
+            let line = draft.lines.last_mut().filter(|_| in_line);
+            let line = line.ok_or_else(unread)?;
+            line.text.push(' ');
+            line.text.push_str(row);
         }
     }
     for draft in &mut drafts {
-        for line in &mut draft.lines {
-            for part in line.text.split('[').skip(1) {
-                let Some(n) = part
-                    .split_once(']')
-                    .and_then(|(n, _)| n.parse::<usize>().ok())
-                else {
-                    continue;
-                };
-                if n == 0 || n > draft.references.len() {
-                    return Err(format!("draft {}: there is no [{n}]", draft.number));
-                }
-                line.cites.push(n - 1);
-            }
+        let count = draft.references.len();
+        for (at, line) in draft.lines.iter_mut().enumerate() {
+            line.cites = cites(&line.text, count)
+                .map_err(|why| format!("D{} L{}: {why}", draft.number, at + 1))?;
         }
     }
     Ok(drafts)
+}
+
+/// The references a line cites: `[1]`, `[1, 2]` or `[1-3]`. A bracket with no
+/// digit in it, such as `[sic]`, is not a citation.
+fn cites(text: &str, count: usize) -> Result<Vec<usize>, String> {
+    let mut cites = BTreeSet::new();
+    for part in text.split('[').skip(1) {
+        let (inside, closed) = match part.split_once(']') {
+            Some((inside, _)) => (inside, true),
+            None => (part, false),
+        };
+        if !inside.contains(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let bad = || format!("cannot read the citation `[{inside}`");
+        if !closed {
+            return Err(bad());
+        }
+        for piece in inside.split(',') {
+            let (from, to) = piece.split_once(['-', '–']).unwrap_or((piece, piece));
+            let from: usize = from.trim().parse().map_err(|_| bad())?;
+            let to: usize = to.trim().parse().map_err(|_| bad())?;
+            if from == 0 || to > count || from > to {
+                return Err(format!("there is no `[{inside}]` among {count} references"));
+            }
+            cites.extend(from - 1..to);
+        }
+    }
+    Ok(cites.into_iter().collect())
 }
 
 /// `[3] rest` or `L3. rest`.
@@ -146,32 +175,57 @@ fn reference(rest: &str) -> Reference {
     }
 }
 
-/// Reads the filled rows of a marking sheet, by draft number and line place.
-/// A line with either answer left empty is not marked yet, and is left out.
-pub fn read_answers(text: &str) -> Result<HashMap<(u32, usize), Answer>, String> {
-    let mut answers = HashMap::new();
-    let mut at: Option<(u32, usize)> = None;
-    let mut backed = None;
-    for row in text.lines().map(str::trim) {
-        if let Some(rest) = row.strip_prefix("### D") {
-            let (draft, line) = rest.split_once(" L").ok_or("a heading is `### D1 L2`")?;
-            let line: usize = line.trim().parse().map_err(|_| "bad line number")?;
-            let draft = draft.parse().map_err(|_| "bad draft number")?;
-            at = Some((draft, line.checked_sub(1).ok_or("lines start at 1")?));
-            backed = None;
-        } else if let Some(value) = row.strip_prefix("Backed by:") {
-            backed = places(value)?;
-        } else if let Some(value) = row.strip_prefix("Rests on lines:")
-            && let (Some(key), Some(backed), Some(rests_on)) = (at, backed.take(), places(value)?)
-        {
-            answers.insert(key, Answer { backed, rests_on });
+/// Adds the filled rows of a marking sheet to `answers`, by draft number and
+/// line place. A line with either answer left empty is not marked yet, and is
+/// left out. An answer the draft can't have, or a line marked twice, is refused.
+pub fn read_answers(
+    text: &str,
+    drafts: &[TestDraft],
+    answers: &mut HashMap<(u32, usize), Answer>,
+) -> Result<(), String> {
+    let mut rows = text.lines().map(str::trim).peekable();
+    while let Some(row) = rows.next() {
+        let Some(rest) = row.strip_prefix("### D") else {
+            continue;
+        };
+        let heading = || format!("cannot read the heading `{row}`");
+        let (number, line) = rest.split_once(" L").ok_or_else(heading)?;
+        let number: u32 = number.trim().parse().map_err(|_| heading())?;
+        let line: usize = line.trim().parse().map_err(|_| heading())?;
+        let here = format!("D{number} L{line}");
+        let draft = drafts.iter().find(|d| d.number == number);
+        let draft = draft.filter(|d| (1..=d.lines.len()).contains(&line));
+        let draft = draft.ok_or_else(|| format!("{here}: the set has no such line"))?;
+
+        let (mut backed, mut rests_on) = (None, None);
+        // Up to the next heading, so the two rows can come in either order.
+        while let Some(row) = rows.next_if(|row| !row.starts_with("### ")) {
+            let (value, to, most, letter) = if let Some(value) = row.strip_prefix("Backed by:") {
+                (value, &mut backed, draft.references.len(), false)
+            } else if let Some(value) = row.strip_prefix("Rests on lines:") {
+                // Only on an earlier line.
+                (value, &mut rests_on, line - 1, true)
+            } else {
+                continue;
+            };
+            if to.is_some() {
+                return Err(format!("{here}: answered twice"));
+            }
+            *to = places(value, most, letter).map_err(|why| format!("{here}: {why}"))?;
+        }
+        let (Some(backed), Some(rests_on)) = (backed, rests_on) else {
+            continue;
+        };
+        let answer = Answer { backed, rests_on };
+        if answers.insert((number, line - 1), answer).is_some() {
+            return Err(format!("{here}: marked twice. Keep the agreed answer only"));
         }
     }
-    Ok(answers)
+    Ok(())
 }
 
-/// `1, 3`, `L1 L2` or `-`. Empty means not answered.
-fn places(value: &str) -> Result<Option<BTreeSet<usize>>, String> {
+/// `1, 3`, `L1 L2` or `-`, each number from 1 to `most`. Empty is not answered.
+fn places(value: &str, most: usize, letter: bool) -> Result<Option<BTreeSet<usize>>, String> {
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
@@ -179,14 +233,23 @@ fn places(value: &str) -> Result<Option<BTreeSet<usize>>, String> {
     if value == "-" {
         return Ok(Some(BTreeSet::new()));
     }
-    value
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|n| !n.is_empty())
-        .map(|n| n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)))
-        .collect::<Option<BTreeSet<_>>>()
-        .filter(|set| !set.is_empty())
-        .map(Some)
-        .ok_or_else(|| format!("cannot read the answer `{value}`"))
+    let bad = || format!("cannot read the answer `{value}`");
+    let mut places = BTreeSet::new();
+    for word in value.split([',', ' ']).filter(|w| !w.is_empty()) {
+        let number = match word.strip_prefix(['L', 'l']) {
+            Some(number) if letter => number,
+            _ => word,
+        };
+        let number: usize = number.parse().map_err(|_| bad())?;
+        if number == 0 || number > most {
+            return Err(format!("{number} is not possible in `{value}`"));
+        }
+        places.insert(number - 1);
+    }
+    if places.is_empty() {
+        return Err(bad());
+    }
+    Ok(Some(places))
 }
 
 /// The abstract of an OpenAlex work, which it keeps as each word and the places
@@ -208,7 +271,10 @@ pub fn abstract_of(work: &Value) -> Option<String> {
 }
 
 /// Compares a checked draft with the answers, one per line of the draft.
-pub fn compare(report: &Report, answers: &[Answer]) -> TestResult {
+/// `references` is the draft's list, which the answers count places in.
+pub fn compare(report: &Report, references: &[Reference], answers: &[Answer]) -> TestResult {
+    // The check keeps one source for a paper the draft lists twice.
+    let paper_of = same_papers(references);
     let source = |id: &str| report.sources.iter().position(|s| s.id == id);
     let line_at = |id: &str| report.lines.iter().position(|l| l.id == id);
     let mut result = TestResult::default();
@@ -224,7 +290,12 @@ pub fn compare(report: &Report, answers: &[Answer]) -> TestResult {
                 _ => false,
             };
         }
-        let marked = answer.backed.difference(&unopened).copied().collect();
+        let marked = answer
+            .backed
+            .iter()
+            .filter_map(|&at| paper_of.get(at).copied())
+            .filter(|at| !unopened.contains(at))
+            .collect();
         let rests_on = line.rests_on.iter().filter_map(|id| line_at(id)).collect();
         result.backed.add(Tally::of(&backed, &marked));
         result.rests_on.add(Tally::of(&rests_on, &answer.rests_on));
