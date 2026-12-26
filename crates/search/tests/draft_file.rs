@@ -239,3 +239,42 @@ active learning. Scientific Reports, June 2025. https://doi.org/10.1038/s41598-0
     assert_eq!(draft.refs[0].dois, vec!["10.1038/s41598-025-97652-6"]);
     assert_eq!(draft.lines[0].cites, vec![1]);
 }
+
+#[test]
+fn wrapped_page_number_org_refs_and_unmatched_citations() {
+    let text = "\
+Tutors help (Kestin, 2025). Teachers matter (World Health Organization, 2020). It harms results.² Other notes (cited in Rao, 2018) and (Kestin 2025, 2026) stay unchecked, while (May 2020) is ignored.
+
+References
+Bastani, H. (2025). Generative AI. Journal of Statistical Software, 80(1), 1-
+28. https://doi.org/10.1000/a
+Kestin, G. (2025). Fourth. https://doi.org/10.1000/d
+World Health Organization. (2020). Seventh. https://doi.org/10.1000/g";
+    let draft = parse_draft(text);
+    assert_eq!(draft.refs.len(), 3);
+    assert_eq!(draft.refs[0].dois, vec!["10.1000/a"]);
+    assert_eq!(draft.refs[1].dois, vec!["10.1000/d"]);
+    assert_eq!(draft.refs[2].dois, vec!["10.1000/g"]);
+    assert_eq!(draft.lines[0].cites, vec![2]);
+    assert_eq!(draft.lines[1].cites, vec![3]);
+    assert!(draft.lines[2].cites.is_empty());
+    assert!(draft.lines[2].unmatched.iter().any(|u| u == "²"));
+    assert!(
+        draft.lines[3]
+            .unmatched
+            .iter()
+            .any(|u| u.contains("Rao, 2018"))
+    );
+    assert!(
+        draft.lines[3]
+            .unmatched
+            .iter()
+            .any(|u| u.contains("Kestin 2025, 2026"))
+    );
+    assert!(
+        !draft.lines[3]
+            .unmatched
+            .iter()
+            .any(|u| u.contains("May 2020"))
+    );
+}
