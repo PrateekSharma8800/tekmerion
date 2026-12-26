@@ -13,14 +13,21 @@ const WIDTH: usize = 10_000;
 /// Some PDFs keep the reader busy for good.
 const MAX_READING: Duration = Duration::from_secs(30);
 
-/// Only public web addresses. Links come from search results, so they are not trusted.
+/// Names that only work inside a network. Railway uses the last one.
+const PRIVATE: [&str; 3] = [".local", ".localhost", ".internal"];
+
+/// Only public web addresses. Links come from search results and from drafts,
+/// so they are not trusted.
 pub(crate) fn allowed(url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(url) else {
         return false;
     };
-    let named = url
-        .host_str()
-        .is_some_and(|h| h.contains('.') && !h.ends_with(".local") && !h.ends_with(".localhost"));
+    let named = url.host_str().is_some_and(|h| {
+        h.contains('.')
+            && !PRIVATE
+                .iter()
+                .any(|end| h.trim_end_matches('.').ends_with(end))
+    });
     let is_ip = url.host_str().is_some_and(|h| {
         h.trim_matches(['[', ']'])
             .parse::<std::net::IpAddr>()
