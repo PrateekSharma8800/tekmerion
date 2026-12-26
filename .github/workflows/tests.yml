@@ -56,9 +56,10 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
+      # After the build, which writes some of the types.
+      - run: npx tsc --noEmit
 
   container:
     name: Container
