@@ -25,6 +25,7 @@ A run is work the agents do for a user. All of these need a session (see `crates
 | `POST /api/reports/{report}/repairs`: find new proof for the fallen lines | |
 | `POST /api/reports/{report}/check`: check a saved draft against the papers it cites | |
 | `POST /api/reports/{report}/second`: look for a second paper for the lines that have only one | |
+| `GET /api/reports/{report}/included`: which papers may already count another one | |
 
 1. `POST /api/runs`. The Planner makes a plan, and the run waits with `state: needs_user`.
 2. The user approves it with `PUT .../plan`. Ask for the run every few seconds to show progress. `run.state` has the step.
@@ -45,6 +46,17 @@ A run is work the agents do for a user. All of these need a session (see `crates
 | `done` | `report` is ready |
 
 A paper that was found but not used stays in the report, with no claims. The reason is in the log.
+
+## Two citations that are one
+
+If a review already counted a study, a line that cites both rests on one thing. `GET /api/reports/{report}/included` reads the reference lists of the reviews in the report from Crossref. It uses no AI and changes nothing.
+
+```json
+{"suggestions": [{"source": "s4", "includes": "s3"}], "unchecked": [{"source": "s4", "why": "38 of its 155 references have no DOI"}]}
+```
+
+- A review can list a paper without counting it, so ask the user. If they say yes, send `PUT /api/reports/{report}/sources/s4/includes` with `includes`: what the source had, and `s3`.
+- What the user already said is left out. Show `unchecked` too, so no suggestions doesn't read as "checked, all fine".
 
 ## Queue, limits and alerts
 

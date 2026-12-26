@@ -25,7 +25,7 @@ use tokio::sync::mpsc::Sender;
 
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
-pub use jobs::{Jobs, Setup};
+pub use jobs::{Included, Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
 
@@ -50,6 +50,7 @@ where
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
         .route("/api/reports/{report}/second", post(second::<T, H>))
+        .route("/api/reports/{report}/included", get(included::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
         .route("/api/drafts/text", post(save_text::<T, H>))
         .with_state(jobs)
@@ -142,6 +143,17 @@ where
     H: Fetch + 'static,
 {
     started(jobs.second(me, report).await?)
+}
+
+async fn included<T, H>(
+    State(jobs): App<T, H>,
+    Path(report): Path<String>,
+) -> Result<Json<Included>>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    Ok(Json(jobs.included(report).await?))
 }
 
 async fn save_draft<T, H>(

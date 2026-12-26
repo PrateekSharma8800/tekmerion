@@ -7,7 +7,8 @@ use agents::{
     Error, Models, Run, Second, SecondSearch, State, Team, Tier, Transport, advance, find_proof,
     find_second, plan, publish_for,
 };
-use search::{Discovery, Fetch, Library, MANY, Researcher};
+use search::{Discovery, Fetch, Library, MANY, ReportPaper, Researcher};
+use serde::Serialize;
 use serde_json::Value;
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
 use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
@@ -36,6 +37,26 @@ pub struct Setup<T, H> {
     /// to them.
     pub private_ai: bool,
     pub alerts: Arc<Alerts>,
+}
+
+/// Two citations can be one: a review that already counted the other paper.
+#[derive(Debug, Default, Serialize)]
+pub struct Included {
+    /// For the user to confirm. Listing a paper doesn't prove that it counted.
+    pub suggestions: Vec<MayInclude>,
+    pub unchecked: Vec<Unchecked>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MayInclude {
+    pub source: String,
+    pub includes: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Unchecked {
+    pub source: String,
+    pub why: String,
 }
 
 pub struct Jobs<T: Transport, H> {
@@ -86,6 +107,48 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
     /// [`MANY`] of them take one request.
     pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {
         self.team.search.check_many(dois).await
+    }
+
+    /// Asks Crossref which papers the reviews in this report list. Changes
+    /// nothing, and leaves out what the user has said already.
+    pub async fn included(&self, report: String) -> server::Result<Included> {
+        let report = blocking(self.store.clone(), move |s| s.get(&report)).await?;
+        if report.sources.len() < 2 {
+            return Ok(Included::default());
+        }
+        let papers: Vec<ReportPaper> = report
+            .sources
+            .iter()
+            .map(|s| ReportPaper {
+                id: s.id.clone(),
+                title: s.title.clone(),
+                doi: s.doi.clone(),
+            })
+            .collect();
+        let found = self.team.search.includes(&papers).await;
+        let known = |one: &str, two: &str| {
+            let mut sources = report.sources.iter();
+            sources.any(|s| s.id == one && s.includes.iter().any(|id| id == two))
+        };
+        Ok(Included {
+            suggestions: found
+                .suggestions
+                .into_iter()
+                .filter(|s| !known(&s.source_id, &s.includes_id))
+                .map(|s| MayInclude {
+                    source: s.source_id,
+                    includes: s.includes_id,
+                })
+                .collect(),
+            unchecked: found
+                .unchecked
+                .into_iter()
+                .map(|u| Unchecked {
+                    source: u.source_id,
+                    why: u.why,
+                })
+                .collect(),
+        })
     }
 
     /// Saves a pasted draft, and then looks its papers up in Crossref. That goes
