@@ -70,18 +70,21 @@ pub async fn check_papers_daily<T, H, M>(
     }
 }
 
-/// Looks up every saved paper again, once a day. Answers `false` if Crossref
-/// could not be reached at all, and then it is still due.
+/// Looks up every saved paper again, once a day. The rest of the day it looks up
+/// only those that got no answer yet, because Crossref was down or the program
+/// stopped. Answers `false` if Crossref could not be reached at all when the
+/// daily check was due, and then it is still due.
 pub async fn check_papers<T, H>(jobs: &Jobs<T, H>) -> server::Result<bool>
 where
     T: Transport + 'static,
     H: Fetch + 'static,
 {
     let store = jobs.store();
-    if !blocking(store.clone(), |s| s.due(RECHECK)).await? {
-        return Ok(true);
+    let due = blocking(store.clone(), |s| s.due(RECHECK)).await?;
+    let mut watched = blocking(store.clone(), |s| s.watched()).await?;
+    if !due {
+        watched.retain(|one| one.notice == Notice::NotChecked);
     }
-    let watched = blocking(store.clone(), |s| s.watched()).await?;
     let mut answers = 0;
     // Sorted by DOI, so a paper in many reports is asked about once.
     let papers: Vec<_> = watched.chunk_by(|a, b| a.doi == b.doi).collect();
@@ -112,6 +115,9 @@ where
                 blocking(store.clone(), save).await?;
             }
         }
+    }
+    if !due {
+        return Ok(true);
     }
     if answers == 0 && !watched.is_empty() {
         return Ok(false);

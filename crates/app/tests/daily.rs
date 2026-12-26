@@ -253,6 +253,39 @@ async fn a_new_retraction_is_found_saved_and_mailed_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_paper_that_got_no_answer_is_asked_about_again_the_same_day() {
+    let (store, jobs, router, web) = program();
+    assert!(check_papers(&jobs).await.unwrap(), "today's check is done");
+    let user = store.sign_up("me@test.in", "a long password").unwrap();
+    let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+    let text = "It helps [1]. It hurts [2].\n\n[1] A. 10.1000/good\n[2] B. 10.1000/bad";
+    web.set("10.1000/good", "clear");
+    let body = json!({ "title": "T", "text": text }).to_string();
+    let (status, reply) = send(&router, "POST", "/api/drafts/text", &cookie, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let id = serde_json::from_str::<Value>(&reply).unwrap()["id"].clone();
+    let id = id.as_str().unwrap();
+    // Crossref gives no answer about the second one, three times.
+    let tries = |doi: &str| {
+        let asked = web.asked.lock().unwrap();
+        asked.iter().filter(|url| url.ends_with(doi)).count()
+    };
+    while tries("bad") < 3 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    assert_eq!(store.get(id).unwrap().sources[1].notice, Notice::NotChecked);
+
+    web.set("10.1000/bad", "retraction");
+    assert!(check_papers(&jobs).await.unwrap());
+    let sources = store.get(id).unwrap().sources;
+    assert_eq!(sources[0].notice, Notice::NoneFound);
+    assert_eq!(sources[1].notice, Notice::Retracted);
+    assert_eq!(tries("good"), 1, "it had its answer");
+    // Whoever saw "not checked" hears about it.
+    assert_eq!(store.news_for(&user).unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn with_crossref_down_nothing_changes_and_it_is_tried_again() {
     let (store, jobs, _, web) = program();
     let me = store.sign_up("me@example.com", "a long password").unwrap();
