@@ -40,8 +40,8 @@ fn titles(file: &Path) -> Vec<String> {
 #[test]
 fn a_backup_can_be_put_back() {
     let folder = Folder::new("restore");
-    let (file, backups) = (folder.0.join("live.db"), folder.0.join("backups"));
-    let store = Store::open(&file).unwrap();
+    let (running, backups) = (folder.0.join("running.db"), folder.0.join("backups"));
+    let store = Store::open(&running).unwrap();
     store.create(Kind::Draft, "Before", Who::User).unwrap();
     let backup = store.back_up(&backups).unwrap().expect("a new backup");
     assert_eq!(store.back_up(&backups).unwrap(), None, "one a day");
@@ -54,7 +54,15 @@ fn a_backup_can_be_put_back() {
 
     store.create(Kind::Draft, "After", Who::User).unwrap();
     // As if the program was killed: its last changes are only in the second file.
-    std::mem::forget(store);
+    // These are copies, because Windows doesn't let an open file be renamed.
+    let file = folder.0.join("live.db");
+    std::fs::copy(&running, &file).unwrap();
+    std::fs::copy(
+        folder.0.join("running.db-wal"),
+        folder.0.join("live.db-wal"),
+    )
+    .unwrap();
+    drop(store);
     let kept = restore(&backup, &file).unwrap().expect("the old file");
     assert_eq!(titles(&file), ["Before"]);
     assert_eq!(titles(&kept), ["After", "Before"]);
