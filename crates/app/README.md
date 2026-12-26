@@ -104,7 +104,11 @@ A report that was deleted after that day comes back too, so delete it again.
 
 ## Online
 
-`Dockerfile` builds the program for a host. GitHub builds it on every pull request, and checks that a report is still there after a restart. `railway.json` has the settings for Railway.
+`Dockerfile` builds the program for a host. GitHub builds it on every pull request, and checks that a report is still there after a restart.
+
+`.railway/railway.ts` has the settings for Railway, in Singapore. A merge into `main` that changes the backend goes online by itself.
+
+To change the settings, sign in with `npx @railway/cli login` and link the project. Then run `npm ci` in `.railway`, look at `npx @railway/cli config plan`, and run `config apply`. **Stop if the plan destroys the volume.** It holds every account and report.
 
 | Setting | On the host |
 |---|---|
