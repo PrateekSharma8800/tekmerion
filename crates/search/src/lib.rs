@@ -23,5 +23,5 @@ pub use library::{Library, Opened};
 pub use paper::{Kind, Paper};
 pub use quote::Text;
 pub use researcher::Researcher;
-pub use retraction::{Crossref, Status, Why};
+pub use retraction::{Crossref, MANY, Status, Why};
 pub use text::read;

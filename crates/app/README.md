@@ -50,7 +50,18 @@ A paper that was found but not used stays in the report, with no claims. The rea
 
 ## Saving a draft
 
-`POST /api/drafts` saves a pasted draft as a report, without any AI. It needs a session.
+`POST /api/drafts/text` takes the text as the user pasted it, and saves it as a report. No AI reads it. It needs a session.
+
+```json
+{ "title": "Chapter 2", "text": "AI tutors can help [1, 2].\n\nReferences\n[1] Kestin et al. (2025). https://doi.org/10.1038/s41598-025-97652-6" }
+```
+
+- It reads numbered citations: `[1]`, `(1)` or `¹`, with a numbered list of references at the end. If it finds neither, the answer is 400 and says why.
+- What the draft leaves open is said in the title of a source, and never guessed: "Reference 2 is not in the list", or "Two references have the number 3".
+- If one reference has two DOIs, such as a paper and its preprint, both are looked up. The second becomes a source of its own, and the two count each other. So if either was retracted, the line needs a look.
+- Up to 500,000 characters.
+
+`POST /api/drafts` does the same for a draft that was already read:
 
 ```json
 {
@@ -61,8 +72,9 @@ A paper that was found but not used stays in the report, with no claims. The rea
 ```
 
 - `cites` are places in `references`, from 0. Two references with one DOI become one source.
+- `other_dois` can hold more DOIs for a reference: `[{ "reference": 0, "doi": "10.1000/preprint" }]`.
 - The lines start as `not_checked`, because nobody has looked whether the papers say so. A line that cites nothing is `no_source`.
-- The papers are looked up in Crossref right after the answer, and then once a day like any other report.
+- The papers are looked up in Crossref right after the answer, up to 50 in one request, and then once a day like any other report. 117 papers took 17 seconds.
 - Up to 1,000 lines and 300 references. If one thing in it is wrong, nothing is saved.
 
 ## Checking a draft against its papers

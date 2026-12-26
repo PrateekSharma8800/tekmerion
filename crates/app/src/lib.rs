@@ -4,6 +4,7 @@
 mod alerts;
 mod check;
 mod daily;
+mod draft;
 mod jobs;
 mod limits;
 mod mail;
@@ -49,6 +50,7 @@ where
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
+        .route("/api/drafts/text", post(save_text::<T, H>))
         .with_state(jobs)
         .merge(
             Router::new()
@@ -139,6 +141,32 @@ where
     H: Fetch + 'static,
 {
     Ok((StatusCode::CREATED, Json(jobs.save_draft(me, new).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pasted {
+    title: String,
+    text: String,
+}
+
+async fn save_text<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    Body(new): Body<Pasted>,
+) -> Result<(StatusCode, Json<Report>)>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    // A long draft takes a moment to read, so it runs where it holds nobody up.
+    let read = blocking(jobs.store().clone(), move |_| {
+        Ok(draft::read(new.title, &new.text)?)
+    });
+    Ok((
+        StatusCode::CREATED,
+        Json(jobs.save_draft(me, read.await?).await?),
+    ))
 }
 
 async fn list<T, H>(State(jobs): App<T, H>, Extension(me): Me) -> Result<Json<Vec<Job>>>

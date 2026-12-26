@@ -94,12 +94,12 @@ pub fn find_dois(text: &str) -> Vec<String> {
             .trim_end_matches(['.', ',', ';', ':', '\'', '’', '_'])
             .to_string();
         for (open, close) in [('(', ')'), ('[', ']')] {
-            while doi.ends_with(close)
-                && doi.chars().filter(|&c| c == close).count()
-                    > doi.chars().filter(|&c| c == open).count()
-            {
+            let opened = doi.matches(open).count();
+            let mut closed = doi.matches(close).count();
+            while doi.ends_with(close) && closed > opened {
                 doi.pop();
-                doi = doi.trim_end_matches(['.', ',', ';', ':', '_']).to_string();
+                closed -= 1;
+                doi.truncate(doi.trim_end_matches(['.', ',', ';', ':', '_']).len());
             }
         }
         let doi = doi.to_lowercase();
@@ -308,10 +308,8 @@ pub fn split_draft(text: &str) -> (String, String) {
                     .is_some_and(|r| match_ref_prefix(r).is_some())
             })
             .or_else(|| {
-                heads
-                    .iter()
-                    .copied()
-                    .find(|&i| !find_dois(&from(i + 1)).is_empty())
+                let last = rows.iter().rposition(|r| !find_dois(r).is_empty())?;
+                heads.iter().copied().find(|&i| i < last)
             })
             .unwrap_or(heads[0]);
         return cut(pick, 1);
@@ -428,6 +426,8 @@ fn find_cites(body: &str, known: &HashSet<usize>) -> Vec<CiteHit> {
     static POINT_BEFORE_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:[:;,]|\b(?:and|or))\s*$").unwrap());
     static LINE_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\n)\s*$").unwrap());
+    static POINT_ROW_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\s*\(([1-9][0-9]*)\)\s+\p{L}").unwrap());
     static AFTER_LETTER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+\p{L}").unwrap());
     static RAISED_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(\p{L}[\p{L}\p{M}]{2,}|[.,;:)”"’])([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[,⁻–-][⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)"#)
@@ -452,13 +452,10 @@ fn find_cites(body: &str, known: &HashSet<usize>) -> Vec<CiteHit> {
         })
         .collect();
 
-    let row_has_point = |n: usize| -> bool {
-        if n == 0 {
-            return false;
-        }
-        let pat = format!(r"(?m)^\s*\({n}\)\s+\p{{L}}");
-        Regex::new(&pat).is_ok_and(|re| re.is_match(body))
-    };
+    let points: HashSet<usize> = POINT_ROW_RE
+        .captures_iter(body)
+        .filter_map(|caps| caps[1].parse().ok())
+        .collect();
 
     let mut round: Vec<CiteHit> = ROUND_RE
         .captures_iter(body)
@@ -475,7 +472,7 @@ fn find_cites(body: &str, known: &HashSet<usize>) -> Vec<CiteHit> {
                 && (POINT_BEFORE_RE.is_match(before)
                     || (LINE_START_RE.is_match(before)
                         && AFTER_LETTER_RE.is_match(after)
-                        && (row_has_point(nums[0] - 1) || row_has_point(nums[0] + 1))));
+                        && (points.contains(&(nums[0] - 1)) || points.contains(&(nums[0] + 1)))));
             Some(CiteHit {
                 at: m.start(),
                 raw: m.as_str().to_string(),
