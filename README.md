@@ -18,9 +18,9 @@ Built by Team Outliers for GENISYS '27, problem statement 05 (AgentForge).
 | Cross-out page (`prototype/`) | Works. The report in it was written by hand from real papers. No AI runs in it. |
 | Draft check (`prototype/`) | Works. Paste text with numbered citations, and it looks up each DOI in Crossref for a retraction. No AI runs in it. |
 | Agents and search (`crates/agents`, `crates/search`) | Connected to the backend in `crates/app`. One question has run from start to finish with the real AI models. Nobody has checked its lines by hand yet. |
-| Claim record (`crates/core`, `crates/server`) | Saves reports, sources, claims and lines, and has an API with accounts. It also works out what falls when a source is crossed out. |
+| Claim record (`crates/core`, `crates/server`) | Online. Saves reports, sources, claims and lines, and has an API with accounts. It also works out what falls when a source is crossed out. |
 | Tower (`web/`, at `/tower`) | Works. Paste text with numbered citations and it shows which paper most lines stand on, and what falls without it. It looks up each DOI in Crossref. No AI runs in it. |
-| Rest of the website (`web/`) | Shows a report written by hand. It doesn't use the backend yet. |
+| Rest of the website (`web/`) | Shows a report written by hand. It passes `/api` on to the backend, but no screen uses it yet. |
 
 To try it, open `prototype/index.html` in a browser. There is nothing to install.
 

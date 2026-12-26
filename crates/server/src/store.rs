@@ -308,25 +308,8 @@ impl Store {
     /// the file.
     pub fn delete(&self, report: &str) -> Result<()> {
         self.write(|tx| {
-            // The report goes first, because its log can't go while it is here.
-            tx.pragma_update(None, "defer_foreign_keys", true)?;
-            if tx.execute("DELETE FROM reports WHERE id = ?1", [report])? == 0 {
+            if !erase(tx, report)? {
                 return Err(Problem::NotFound(format!("report {report}")).into());
-            }
-            for table in [
-                "line_rests_on",
-                "line_claims",
-                "lines",
-                "claims",
-                "news",
-                "sources",
-                "log",
-                "jobs",
-            ] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE report_id = ?1"),
-                    [report],
-                )?;
             }
             Ok(())
         })?;
@@ -813,6 +796,31 @@ fn add_row(tx: &Transaction, report: &str, entry: &Entry) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// Answers `false` if there is no such report.
+pub(crate) fn erase(tx: &Transaction, report: &str) -> Result<bool> {
+    // The report goes first, because its log can't go while it is here.
+    tx.pragma_update(None, "defer_foreign_keys", true)?;
+    if tx.execute("DELETE FROM reports WHERE id = ?1", [report])? == 0 {
+        return Ok(false);
+    }
+    for table in [
+        "line_rests_on",
+        "line_claims",
+        "lines",
+        "claims",
+        "news",
+        "sources",
+        "log",
+        "jobs",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE report_id = ?1"),
+            [report],
+        )?;
+    }
+    Ok(true)
 }
 
 /// Asked before a run starts too, so its work isn't lost at the end.

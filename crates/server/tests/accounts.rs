@@ -418,3 +418,52 @@ fn a_full_database_keeps_what_it_has() {
     store.delete(&kept).unwrap();
     assert!(store.create(Kind::Draft, "New", Who::User).is_ok());
 }
+
+#[tokio::test]
+async fn an_account_can_be_deleted_with_everything_in_it() {
+    let store = Store::in_memory().unwrap();
+    let app = app(store.clone(), false);
+    let (me, other) = (
+        join(&app, "me@test.in").await,
+        join(&app, "o@test.in").await,
+    );
+    let mine = new_report(&app, &me).await;
+    let theirs = new_report(&app, &other).await;
+    let user = store.check_password("me@test.in", "a long password");
+    let user = user.unwrap().unwrap();
+    store
+        .start_job(&user, server::JobKind::Report, "Does it help?", None)
+        .unwrap();
+    let again = person("me@test.in", "a long password");
+    let (_, headers, _) = send(&app, "", "POST", "/api/session", again.clone()).await;
+    let elsewhere = cookie(&headers);
+
+    let bye = async |cookie: &str, password: &str| {
+        let body = json!({ "password": password });
+        send(&app, cookie, "DELETE", "/api/account", body).await.0
+    };
+    assert_eq!(bye("", "a long password").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(bye(&me, "a wrong password").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(&app, &me, "GET", &mine, Value::Null).await.0,
+        StatusCode::OK
+    );
+
+    assert_eq!(bye(&me, "a long password").await, StatusCode::NO_CONTENT);
+    for cookie in [&me, &elsewhere] {
+        let (status, _, _) = send(&app, cookie, "GET", "/api/session", Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _, _) = send(&app, "", "POST", "/api/session", again.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert!(store.jobs_for(&user).unwrap().is_empty());
+    let (status, _, _) = send(&app, &other, "GET", &theirs, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The email is free again, and the new account starts empty.
+    let (status, headers, _) = send(&app, "", "POST", "/api/account", again).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, _, list) = send(&app, &cookie(&headers), "GET", "/api/reports", Value::Null).await;
+    assert_eq!(list, json!([]));
+}
