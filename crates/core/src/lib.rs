@@ -178,6 +178,18 @@ pub struct NewDraft {
     pub title: String,
     pub lines: Vec<CitedLine>,
     pub references: Vec<NewSource>,
+    #[serde(default)]
+    pub other_dois: Vec<OtherDoi>,
+}
+
+/// A second DOI in one reference, such as that of the preprint. It is looked up
+/// too, because either of the two can be retracted.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherDoi {
+    /// The place in `references`, from 0.
+    pub reference: usize,
+    pub doi: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

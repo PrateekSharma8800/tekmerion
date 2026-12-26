@@ -300,8 +300,12 @@ fn very_large_paste_stays_quick() {
         "1. ".repeat(40000),
         "[1] ".repeat(30000),
         "group (1) ".repeat(8000),
+        // Each of these once took time that grew with the square of its length.
+        format!("[1] 10.1000/{}", ")".repeat(200_000)),
+        "\n(1) a".repeat(30_000),
+        "References\n".repeat(15_000),
     ] {
         parse_draft(&t);
     }
-    assert!(start.elapsed().as_secs_f32() < 3.0);
+    assert!(start.elapsed().as_secs_f32() < 10.0);
 }
