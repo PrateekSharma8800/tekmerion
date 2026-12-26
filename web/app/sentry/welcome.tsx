@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Dial, GLOWS } from "./control";
 import { lineNumber, sourceById, STATE_ICON } from "./model";
 import { Icon } from "./ui";
@@ -51,10 +52,11 @@ export default function Welcome({ app, onStart, onAgents }: { app: Sentry; onSta
           {off ? "Bring the source back" : "Cross out the retracted source"}
         </button>
         <div className="welcome-actions">
-          <button type="button" className="primary" onClick={onStart}>Start testing</button>
+          <Link href="/tower" className="primary">Check your own draft</Link>
+          <button type="button" className="ghost" onClick={onStart}>See the sample report</button>
           <button type="button" className="ghost" onClick={onAgents}>See the agents work</button>
         </div>
-        <small>This demo runs on a sample report written by hand from real papers. The agents are not connected yet.</small>
+        <small>“Check your own draft” works on your own text. The rest is a sample report written by hand from real papers, and the agents are not connected yet.</small>
       </div>
     </div>
   );

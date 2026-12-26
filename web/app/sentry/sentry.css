@@ -525,8 +525,8 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 .try[data-off="true"] span { background: var(--s-green); }
 @keyframes s-beat { 0% { box-shadow: 0 0 0 0 rgb(220 80 70 / 0.5); } 60%, 100% { box-shadow: 0 0 0 14px rgb(220 80 70 / 0); } }
 .welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.sx .welcome-actions button { flex: none; min-height: 46px; padding: 0 24px; border-radius: 26px; border: 1px solid var(--s-edge); }
-.sx .welcome-actions .primary { border-color: transparent; }
+.sx .welcome-actions :is(a, button) { display: inline-grid; place-items: center; flex: none; min-height: 46px; padding: 0 24px; border-radius: 26px; border: 1px solid var(--s-edge); }
+.sx .welcome-actions .primary { border-color: transparent; text-decoration: none; }
 .web .full-welcome > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .web .welcome { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px; align-items: center; justify-items: stretch; }
 .web .welcome .dial { width: min(100%, 50svh, 480px); }
@@ -549,7 +549,7 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
   .phone .eyebrow, .phone .outcomes, .phone .welcome-line small { display: none; }
   .sx .phone .welcome .try { min-height: 46px; }
   .phone .try span { width: 34px; height: 34px; }
-  .sx .phone .welcome-actions button { min-height: 42px; padding: 0 16px; }
+  .sx .phone .welcome-actions :is(a, button) { min-height: 42px; padding: 0 16px; }
 }
 
 @media (min-width: 900px) and (max-height: 820px) {
