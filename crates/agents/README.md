@@ -35,6 +35,16 @@ Extractor, Skeptic and Analyst. `suggest_repairs` asks the Writer for new wordin
 suggestion; the line's own text never changes. Nothing checks that wording against the quotes, so it stays an offer for
 the user to read.
 
+## A second paper
+
+`find_second` looks for another paper while a line still has only one, the lines on the heaviest paper first. A paper that backs the line or says otherwise is saved in the record with its quote, and nothing is linked: the user decides. One that does neither is not saved.
+
+- At most 3 lines in one check, to spare the free daily quota.
+- A retracted paper, or one that repeats or counts the line's paper, is not offered. A paper with the same title, such as a preprint, is taken as a copy.
+- A line with two papers where one repeats or counts the other has one.
+- Papers that back the line and papers that say otherwise are listed apart. "Nothing found" is said when both are empty.
+- For the user's own draft it needs `private_ai`, as the draft check does.
+
 ## Checking a draft
 
 `check_draft` takes the lines and references of a pasted draft and saves a report of kind `draft`.
