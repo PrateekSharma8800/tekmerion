@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use tekmerion_core::Problem;
 use tokio::sync::Semaphore;
 
-use crate::store::{Error, Store};
+use crate::store::{Error, Store, erase};
 use crate::{AppState, Body, Result, run};
 
 const COOKIE: &str = "tekmerion_session";
@@ -142,6 +142,28 @@ impl Store {
             )?;
             Ok(())
         })
+    }
+}
+
+impl Store {
+    /// Takes away the account and everything that belongs to it: the reports,
+    /// the questions and every session. Work that is still going stops at its
+    /// next step, because it has nowhere to save.
+    pub fn delete_account(&self, user: &User) -> Result<()> {
+        self.write(|tx| {
+            let reports: Vec<String> = tx
+                .prepare("SELECT id FROM reports WHERE owner = ?1")?
+                .query_map([&user.id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for report in &reports {
+                erase(tx, report)?;
+            }
+            tx.execute("DELETE FROM jobs WHERE owner = ?1", [&user.id])?;
+            tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
+            tx.execute("DELETE FROM users WHERE id = ?1", [&user.id])?;
+            Ok(())
+        })?;
+        self.empty_wal()
     }
 }
 
@@ -278,6 +300,34 @@ pub(crate) async fn sign_out(State(app): State<AppState>, headers: HeaderMap) ->
     if let Some(secret) = secret(&headers) {
         run(app.store, move |s| s.end_session(&secret)).await?;
     }
+    Ok((StatusCode::NO_CONTENT, cookie("", 0, app.https)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Goodbye {
+    password: String,
+}
+
+/// Asks for the password again, so a computer left open isn't enough.
+pub(crate) async fn delete_account(
+    State(app): State<AppState>,
+    Extension(user): Extension<User>,
+    Body(sure): Body<Goodbye>,
+) -> Result<Response> {
+    if sure.password.chars().count() > MAX_PASSWORD {
+        return Err(Error::WrongPassword);
+    }
+    app.guard.count(&user.email)?;
+    let _turn = app.guard.hashes.acquire().await;
+    let email = user.email.clone();
+    run(app.store, move |s| {
+        s.check_password(&user.email, &sure.password)?
+            .ok_or(Error::WrongPassword)?;
+        s.delete_account(&user)
+    })
+    .await?;
+    app.guard.forget(&email);
     Ok((StatusCode::NO_CONTENT, cookie("", 0, app.https)).into_response())
 }
 

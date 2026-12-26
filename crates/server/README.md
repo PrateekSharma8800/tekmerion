@@ -19,6 +19,7 @@ The backend runs on `http://127.0.0.1:4000` and saves to `tekmerion.db` in the f
 | `POST /api/session`: sign in | `email`, `password` |
 | `GET /api/session`: who is signed in | |
 | `DELETE /api/session`: sign out | |
+| `DELETE /api/account`: deletes the account and everything in it, for good | `password` |
 
 Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as long as the website passes `/api` on to the backend. Without it every other route answers 401.
 
@@ -26,6 +27,7 @@ Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as 
 - One check in `accounts.rs` covers every route with `{report}` in it, so a new route there is covered too.
 - `store.create(...)` makes a report with no owner, which nobody can open over HTTP. For a user, call `store.create_for(&user, ...)`. Reports from before accounts have no owner either.
 - After 10 wrong passwords an email has to wait 15 minutes.
+- A deleted account stays in the backups for up to 7 days, like a deleted report. The website must say so.
 
 - 60 new accounts an hour can be made, for everyone together. A user can have 100 reports.
 

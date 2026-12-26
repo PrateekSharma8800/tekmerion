@@ -15,7 +15,7 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequest, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router, middleware};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -80,6 +80,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
     // Every route in here needs a session, and `{report}` must be the user's own.
     let private = Router::new()
         .route("/api/session", get(accounts::who_am_i))
+        .route("/api/account", delete(accounts::delete_account))
         .route("/api/reports", get(list_reports).post(create_report))
         .route(
             "/api/saved-runs",
