@@ -106,7 +106,7 @@ A report that was deleted after that day comes back too, so delete it again.
 
 `Dockerfile` builds the program for a host. GitHub builds it on every pull request, and checks that a report is still there after a restart.
 
-`.railway/railway.ts` has the settings for Railway, in Singapore. A merge into `main` that changes the backend goes online by itself.
+`.railway/railway.ts` has the settings for Railway, in Singapore. After a merge that changes the backend, put it online with `npx @railway/cli redeploy --service backend --from-source`. It would happen by itself if the Railway app on GitHub could see this repo.
 
 To change the settings, sign in with `npx @railway/cli login` and link the project. Then run `npm ci` in `.railway`, look at `npx @railway/cli config plan`, and run `config apply`. **Stop if the plan destroys the volume.** It holds every account and report.
 
