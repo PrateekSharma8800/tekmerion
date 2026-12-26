@@ -17,16 +17,24 @@ use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use search::Fetch;
 use serde::{Deserialize, Serialize};
-use server::{Body, Job, News, Result, Store, User, run as blocking};
+use server::{Body, Error, Job, News, Result, Store, User, run as blocking};
 use tekmerion_core::{NewDraft, Report};
+use tokio::sync::mpsc::Sender;
 
 pub use alerts::Alerts;
-pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters};
+pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
 pub use jobs::{Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
 
-pub fn router<T, H>(store: Store, https: bool, jobs: Arc<Jobs<T, H>>) -> Router
+/// `resets` takes the emails of people who forgot their password, for
+/// [`send_resets`]. `None` if no mail server is set up.
+pub fn router<T, H>(
+    store: Store,
+    https: bool,
+    jobs: Arc<Jobs<T, H>>,
+    resets: Option<Sender<String>>,
+) -> Router
 where
     T: Transport + 'static,
     H: Fetch + 'static,
@@ -49,7 +57,12 @@ where
     // Whoever has the key from an email doesn't need to sign in.
     let open = Router::new()
         .route("/api/mail/off", get(ask_mail_off).post(mail_off))
-        .with_state(store.clone());
+        .with_state(store.clone())
+        .merge(
+            Router::new()
+                .route("/api/account/forgot", post(forgot))
+                .with_state(resets),
+        );
     server::app_with(store, https, more).merge(open)
 }
 
@@ -80,6 +93,26 @@ struct Plan {
 
 fn started(job: Job) -> Started {
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Forgot {
+    email: String,
+}
+
+/// Answers before anyone looks for the account, so neither the answer nor the
+/// time it takes tells who has one.
+async fn forgot(
+    State(resets): State<Option<Sender<String>>>,
+    Body(who): Body<Forgot>,
+) -> Result<StatusCode> {
+    let resets = resets.ok_or(Error::NoMail)?;
+    // Full only if many people ask at once.
+    resets
+        .try_send(who.email)
+        .map_err(|_| Error::TooManyTries)?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn save_draft<T, H>(

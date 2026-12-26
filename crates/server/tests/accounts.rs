@@ -467,3 +467,96 @@ async fn an_account_can_be_deleted_with_everything_in_it() {
     let (_, _, list) = send(&app, &cookie(&headers), "GET", "/api/reports", Value::Null).await;
     assert_eq!(list, json!([]));
 }
+
+#[tokio::test]
+async fn a_changed_password_signs_out_everywhere_else() {
+    let app = app(Store::in_memory().unwrap(), false);
+    let here = join(&app, "me@test.in").await;
+    let old = person("me@test.in", "a long password");
+    let (_, headers, _) = send(&app, "", "POST", "/api/session", old.clone()).await;
+    let elsewhere = cookie(&headers);
+    let change = async |password: &str, new: &str| {
+        let body = json!({ "password": password, "new_password": new });
+        send(&app, &here, "PUT", "/api/account/password", body).await
+    };
+    let status = change("a wrong password", "another password").await.0;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let status = change("a long password", "short").await.0;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, headers, _) = change("a long password", "another password").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let now = async |cookie: &str| {
+        let reply = send(&app, cookie, "GET", "/api/session", Value::Null).await;
+        reply.0
+    };
+    assert_eq!(now(&cookie(&headers)).await, StatusCode::OK);
+    assert_eq!(now(&here).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(now(&elsewhere).await, StatusCode::UNAUTHORIZED);
+    let status = send(&app, "", "POST", "/api/session", old).await.0;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let new = person("me@test.in", "another password");
+    let status = send(&app, "", "POST", "/api/session", new).await.0;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_reset_link_works_once_and_only_for_an_hour() {
+    let folder = std::env::temp_dir().join(format!("tekmerion-reset-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("test.db");
+    let store = Store::open(file.to_str().unwrap()).unwrap();
+    let app = app(store.clone(), false);
+    let before = join(&app, "me@test.in").await;
+    let reset = async |key: &str, new: &str| {
+        let body = json!({ "key": key, "new_password": new });
+        send(&app, "", "POST", "/api/account/reset", body).await
+    };
+    assert!(store.start_reset("nobody@test.in").unwrap().is_none());
+    let (_, late) = store.start_reset("me@test.in").unwrap().unwrap();
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    raw.execute("UPDATE resets SET made_at = made_at - 3600", [])
+        .unwrap();
+    assert_eq!(
+        reset(&late, "another password").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        reset("made up", "another password").await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (_, key) = store.start_reset(" ME@test.in ").unwrap().unwrap();
+    let (_, second) = store.start_reset("me@test.in").unwrap().unwrap();
+    assert!(store.start_reset("me@test.in").unwrap().is_some());
+    assert!(store.start_reset("me@test.in").unwrap().is_none(), "a 4th");
+    let saved: String = raw
+        .query_row("SELECT group_concat(secret) FROM resets", [], |r| r.get(0))
+        .unwrap();
+    assert!(!saved.contains(&key), "only the hash is saved");
+
+    // A password that is too short doesn't use the link up.
+    assert_eq!(reset(&key, "short").await.0, StatusCode::BAD_REQUEST);
+    let (status, headers, user) = reset(&key, "another password").await;
+    assert_eq!(
+        (status, user),
+        (StatusCode::OK, json!({ "email": "me@test.in" }))
+    );
+    let status = async |cookie: &str| {
+        let reply = send(&app, cookie, "GET", "/api/session", Value::Null).await;
+        reply.0
+    };
+    assert_eq!(status(&cookie(&headers)).await, StatusCode::OK);
+    assert_eq!(status(&before).await, StatusCode::UNAUTHORIZED);
+    for used in [&key, &second] {
+        assert_eq!(
+            reset(used, "a third password").await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let user = store.check_password("me@test.in", "another password");
+    let user = user.unwrap().unwrap();
+    store.start_reset("me@test.in").unwrap().unwrap();
+    store.delete_account(&user).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+}

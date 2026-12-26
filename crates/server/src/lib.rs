@@ -81,6 +81,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
     let private = Router::new()
         .route("/api/session", get(accounts::who_am_i))
         .route("/api/account", delete(accounts::delete_account))
+        .route("/api/account/password", put(accounts::change_password))
         .route("/api/reports", get(list_reports).post(create_report))
         .route(
             "/api/saved-runs",
@@ -95,6 +96,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/api/account", post(accounts::sign_up))
+        .route("/api/account/reset", post(accounts::reset_password))
         .route(
             "/api/session",
             post(accounts::sign_in).delete(accounts::sign_out),
@@ -114,6 +116,7 @@ impl IntoResponse for Error {
             e @ (Error::TooManyTries | Error::TooManyAccounts) => {
                 (StatusCode::TOO_MANY_REQUESTS, e.to_string())
             }
+            e @ Error::NoMail => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
             e @ Error::Full => {
                 eprintln!("the database is full: raise TEKMERION_DB_MB or make room");
                 (StatusCode::INSUFFICIENT_STORAGE, e.to_string())
