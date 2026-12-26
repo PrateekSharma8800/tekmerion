@@ -1,0 +1,30 @@
+# Is the live site up? A failure sends an email to whoever changed the schedule last.
+name: Live site
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  up:
+    name: Website and backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A few tries, because a sleeping backend needs a moment to wake up.
+      - name: The website opens
+        run: curl --fail --silent --show-error --max-time 30 --retry 4 --retry-all-errors --output /dev/null https://tekmerion.vercel.app/tower
+      - name: The website reaches the backend
+        run: |
+          for try in 1 2 3 4 5; do
+            answer=$(curl --silent --max-time 30 https://tekmerion.vercel.app/api/session || true)
+            echo "$answer" | head -c 300
+            # Nobody is signed in here, so this is the right answer.
+            if [ "$answer" = '{"error":"sign in first"}' ]; then exit 0; fi
+            sleep 10
+          done
+          echo "The backend did not answer. Look at the project on Railway: the trial may have ended."
+          exit 1
