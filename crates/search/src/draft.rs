@@ -758,14 +758,13 @@ pub fn parse_draft(text: &str) -> Draft {
 }
 
 fn is_numbered_list(refs: &[DraftRef], refs_text: &str) -> bool {
-    let Some(first) = refs.first() else {
-        return false;
-    };
-    if first.n > 3 {
-        return false;
-    }
-    let non_empty = refs_text.lines().filter(|l| !l.trim().is_empty()).count();
-    non_empty < 4 || refs.len() * 3 >= non_empty
+    !refs.is_empty()
+        && refs_text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .and_then(match_ref_prefix)
+            .is_some_and(|(_, n, _)| n <= 3)
 }
 
 /// Like [`parse_draft`], with footnotes and endnotes read as lines of their own
@@ -861,11 +860,23 @@ fn reference_start(row: &str) -> Option<(String, String, String)> {
     Some((first, authors, year.as_str().to_lowercase()))
 }
 
+fn broken_doi_end(text: &str) -> bool {
+    static BROKEN_DOI_END_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"10\.\d{4,9}/\S*[-/_]$").unwrap());
+    BROKEN_DOI_END_RE.is_match(text)
+}
+
+fn cont_start(text: &str) -> bool {
+    static CONT_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w(]").unwrap());
+    CONT_START_RE.is_match(text)
+}
+
 fn ends_with_doi_or_link(row: &str) -> bool {
     static END_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:10\.\d{4,9}/\S+|https?://\S+|arxiv:\S+)\s*$").unwrap()
     });
-    END_RE.is_match(row.trim())
+    let trimmed = row.trim();
+    END_RE.is_match(trimmed) && !trimmed.ends_with(['-', '/', '_', '.']) && !broken_doi_end(trimmed)
 }
 
 /// The surnames in an author list such as "Wang, X., & Fan, Y." or "Wang and Fan".
@@ -900,7 +911,10 @@ fn parse_author_year_refs(text: &str) -> (Vec<DraftRef>, Vec<Authors>) {
         if prev_ended || reference_start(row).is_some() || entries.is_empty() {
             entries.push(row.to_string());
         } else if let Some(last) = entries.last_mut() {
-            last.push(' ');
+            let cut = broken_doi_end(last) && cont_start(row);
+            if !cut {
+                last.push(' ');
+            }
             last.push_str(row);
         }
         prev_ended = ends_with_doi_or_link(row);
