@@ -20,8 +20,8 @@ use axum::{Extension, Json, Router, middleware};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tekmerion_core::{
-    Claim, Kind, Line, Links, NewClaim, NewLine, NewSource, Notice, Problem, Report, Review,
-    Source, Standing, Suggestion,
+    Claim, Kind, Leaning, Line, Links, NewClaim, NewLine, NewSource, Notice, Problem, Report,
+    Review, Source, Standing, Suggestion,
 };
 
 pub use accounts::User;
@@ -66,6 +66,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
         .route("/log", get(get_log))
         .route("/saved-run", get(save_run))
         .route("/standing", get(get_standing))
+        .route("/leaning", get(get_leaning))
         .route("/sources", post(add_source))
         .route("/sources/{item}/notice", put(set_notice))
         .route("/sources/{item}/includes", put(set_includes))
@@ -267,6 +268,10 @@ async fn get_standing(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Standing>>> {
     Ok(Json(run(s, move |s| Ok(s.get(&id)?.judge())).await?))
+}
+
+async fn get_leaning(State(s): State<Store>, Path(id): Path<String>) -> Result<Json<Vec<Leaning>>> {
+    Ok(Json(run(s, move |s| Ok(s.get(&id)?.leaning())).await?))
 }
 
 async fn drop_line(

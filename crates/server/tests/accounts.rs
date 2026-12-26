@@ -62,6 +62,7 @@ fn routes(at: &str) -> Vec<(&'static str, String, Value)> {
         ("GET", "/log", Value::Null),
         ("GET", "/saved-run", Value::Null),
         ("GET", "/standing", Value::Null),
+        ("GET", "/leaning", Value::Null),
         ("POST", "/sources", json!({ "title": "t" })),
         (
             "PUT",
