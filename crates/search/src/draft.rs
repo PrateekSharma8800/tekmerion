@@ -742,7 +742,11 @@ pub fn read_lines(body: &str, known: &HashSet<usize>) -> Vec<DraftLine> {
 
 pub fn parse_draft(text: &str) -> Draft {
     let (body, refs_text) = split_draft(text);
-    let refs = parse_refs(&refs_text);
+    let mut refs = parse_refs(&refs_text);
+    let mut ay_keys: HashMap<(String, String), Option<usize>> = HashMap::new();
+    if refs.is_empty() && !refs_text.trim().is_empty() {
+        (refs, ay_keys) = parse_author_year_refs(&refs_text);
+    }
     let known: HashSet<usize> = refs.iter().map(|r| r.n).collect();
     let checked: HashSet<usize> = refs
         .iter()
@@ -750,6 +754,9 @@ pub fn parse_draft(text: &str) -> Draft {
         .map(|r| r.n)
         .collect();
     let mut lines = read_lines(&body, &known);
+    if !ay_keys.is_empty() {
+        attach_author_year_cites(&mut lines, &ay_keys);
+    }
     for line in &mut lines {
         line.unchecked = line
             .cites
@@ -759,4 +766,123 @@ pub fn parse_draft(text: &str) -> Draft {
             .collect();
     }
     Draft { refs, lines }
+}
+
+fn first_surname(entry: &str) -> Option<String> {
+    static SURNAME_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^["“‘'*_\s]*([\p{L}][\p{L}'’-]{1,40})"#).unwrap());
+    let caps = SURNAME_RE.captures(entry)?;
+    Some(caps.get(1)?.as_str().to_lowercase())
+}
+
+fn ref_year(entry: &str) -> Option<String> {
+    static YEAR_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b((?:19|20)\d{2}[a-z]?)\b").unwrap());
+    YEAR_RE
+        .captures(entry)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_lowercase())
+}
+
+type AuthorYearIndex = HashMap<(String, String), Option<usize>>;
+
+fn parse_author_year_refs(text: &str) -> (Vec<DraftRef>, AuthorYearIndex) {
+    let cleaned = clean(text);
+    let mut raw_entries: Vec<String> = Vec::new();
+    for raw_row in cleaned.split('\n') {
+        let row = raw_row.trim();
+        if row.is_empty() {
+            continue;
+        }
+        if !raw_entries.is_empty() && is_after_refs(row) {
+            break;
+        }
+        let starts_entry = first_surname(row).is_some()
+            && ref_year(row).is_some()
+            && !row.starts_with(['(', '['])
+            && !row.to_ascii_lowercase().starts_with("http");
+        if starts_entry || raw_entries.is_empty() {
+            raw_entries.push(row.to_string());
+        } else if let Some(last) = raw_entries.last_mut() {
+            last.push(' ');
+            last.push_str(row);
+        }
+    }
+
+    let mut refs = Vec::new();
+    let mut keys: HashMap<(String, String), Option<usize>> = HashMap::new();
+    for (idx, text) in raw_entries.into_iter().enumerate() {
+        let n = idx + 1;
+        let dois = find_dois(&text);
+        let key = first_surname(&text).zip(ref_year(&text));
+        let mut clash = false;
+        if let Some(k) = key {
+            match keys.get_mut(&k) {
+                Some(slot) => {
+                    if let Some(prev_n) = slot.take()
+                        && let Some(prev_ref) = refs.get_mut(prev_n - 1)
+                    {
+                        let r: &mut DraftRef = prev_ref;
+                        r.clash = true;
+                        r.dois.clear();
+                        r.unchecked_reason = Some("two references share this author and year");
+                    }
+                    clash = true;
+                }
+                None => {
+                    keys.insert(k, Some(n));
+                }
+            }
+        }
+        let unchecked_reason = if clash {
+            Some("two references share this author and year")
+        } else if dois.is_empty() {
+            Some("no DOI found")
+        } else {
+            None
+        };
+        refs.push(DraftRef {
+            n,
+            text,
+            dois: if clash { Vec::new() } else { dois },
+            clash,
+            unchecked_reason,
+        });
+    }
+    (refs, keys)
+}
+
+fn attach_author_year_cites(lines: &mut [DraftLine], ay_keys: &AuthorYearIndex) {
+    static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(([^()]{4,120})\)").unwrap());
+    static PAREN_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)([\p{L}][\p{L}'’-]{1,40})(?:\s+et\s+al\.?|\s+(?:and|&)\s+[\p{L}][\p{L}'’-]{1,40})?\s*,?\s*((?:19|20)\d{2}[a-z]?)").unwrap()
+    });
+    static NARRATIVE_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b([\p{L}][\p{L}'’-]{1,40})(?:\s+et\s+al\.?|\s+(?:and|&)\s+[\p{L}][\p{L}'’-]{1,40})?\s*\(((?:19|20)\d{2}[a-z]?)\)").unwrap()
+    });
+
+    for line in lines {
+        for caps in PAREN_RE.captures_iter(&line.text) {
+            let inside = caps.get(1).unwrap().as_str();
+            for item in inside.split(';') {
+                if let Some(m) = PAREN_ITEM_RE.captures(item) {
+                    let key = (m[1].to_lowercase(), m[2].to_lowercase());
+                    if let Some(Some(n)) = ay_keys.get(&key)
+                        && !line.cites.contains(n)
+                    {
+                        line.cites.push(*n);
+                    }
+                }
+            }
+        }
+        for caps in NARRATIVE_RE.captures_iter(&line.text) {
+            let key = (caps[1].to_lowercase(), caps[2].to_lowercase());
+            if let Some(Some(n)) = ay_keys.get(&key)
+                && !line.cites.contains(n)
+            {
+                line.cites.push(*n);
+            }
+        }
+        line.cites.sort_unstable();
+    }
 }
