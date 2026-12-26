@@ -7,6 +7,7 @@ mod accounts;
 mod backup;
 mod jobs;
 mod news;
+mod shares;
 mod store;
 
 use std::sync::Arc;
@@ -28,6 +29,7 @@ pub use accounts::User;
 pub use backup::restore;
 pub use jobs::{Job, JobKind, JobState};
 pub use news::{Letter, LetterItem, News, Watched};
+pub use shares::{Comment, NewComment, Share, Shared};
 pub use store::{Checked, Entry, Error, Overview, SavedRun, Store, Summary, Who};
 
 /// In bytes. Other requests stay at the usual 2 MB.
@@ -68,6 +70,14 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
         .route("/standing", get(get_standing))
         .route("/leaning", get(get_leaning))
         .route("/changes", get(get_changes))
+        .route(
+            "/share",
+            get(shares::get_share)
+                .put(shares::share)
+                .delete(shares::stop_sharing),
+        )
+        .route("/comments", get(shares::get_comments))
+        .route("/comments/{item}", delete(shares::delete_comment))
         .route("/sources", post(add_source))
         .route("/sources/{item}/notice", put(set_notice))
         .route("/sources/{item}/includes", put(set_includes))
@@ -102,6 +112,9 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
             "/api/session",
             post(accounts::sign_in).delete(accounts::sign_out),
         )
+        // Whoever has the link needs no account.
+        .route("/api/shared", get(shares::open_shared))
+        .route("/api/shared/comments", post(shares::add_comment))
         .merge(private)
         .with_state(state)
 }

@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 10] = [
+const STEPS: [&str; 11] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -30,6 +30,7 @@ const STEPS: [&str; 10] = [
     // The draft that this one is a new version of.
     "ALTER TABLE reports ADD COLUMN before TEXT REFERENCES reports (id) ON DELETE SET NULL;
      CREATE INDEX reports_by_before ON reports (before);",
+    include_str!("shares.sql"),
 ];
 
 #[derive(Debug)]
@@ -983,6 +984,8 @@ pub(crate) fn erase(tx: &Transaction, report: &str) -> Result<bool> {
         return Ok(false);
     }
     for table in [
+        "shares",
+        "comments",
         "line_rests_on",
         "line_claims",
         "lines",
@@ -1031,6 +1034,16 @@ fn fits(tx: &Transaction, report: &str, who: Who, most: i64) -> Result<()> {
         Some(owner) if space(tx, &owner)? > most => Err(no_space()),
         _ => Ok(()),
     }
+}
+
+/// Whoever writes a comment can't make room, so they aren't told to.
+pub(crate) fn room_for_comment(tx: &Transaction, report: &str) -> Result<()> {
+    fits(tx, report, Who::User, MAX_SPACE + MORE_SPACE).map_err(|e| match e {
+        Error::Problem(Problem::Invalid(_)) => {
+            Problem::Invalid("this report has no room for more comments".to_string()).into()
+        }
+        e => e,
+    })
 }
 
 fn space(tx: &Transaction, owner: &str) -> Result<i64> {
