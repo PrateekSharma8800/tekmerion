@@ -20,15 +20,15 @@ use axum::{Extension, Json, Router, middleware};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tekmerion_core::{
-    Claim, Kind, Leaning, Line, Links, NewClaim, NewLine, NewSource, Notice, Problem, Report,
-    Review, Source, Standing, Suggestion,
+    Changes, Claim, Kind, Leaning, Line, Links, NewClaim, NewLine, NewSource, Notice, Problem,
+    Report, Review, Source, Standing, Suggestion,
 };
 
 pub use accounts::User;
 pub use backup::restore;
 pub use jobs::{Job, JobKind, JobState};
 pub use news::{Letter, LetterItem, News, Watched};
-pub use store::{Checked, Entry, Error, SavedRun, Store, Summary, Who};
+pub use store::{Checked, Entry, Error, Overview, SavedRun, Store, Summary, Who};
 
 /// In bytes. Other requests stay at the usual 2 MB.
 const MAX_SAVED_RUN: usize = 8 * 1024 * 1024;
@@ -67,6 +67,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
         .route("/saved-run", get(save_run))
         .route("/standing", get(get_standing))
         .route("/leaning", get(get_leaning))
+        .route("/changes", get(get_changes))
         .route("/sources", post(add_source))
         .route("/sources/{item}/notice", put(set_notice))
         .route("/sources/{item}/includes", put(set_includes))
@@ -221,8 +222,8 @@ struct SetSuggestion {
 async fn list_reports(
     State(s): State<Store>,
     Extension(user): Extension<User>,
-) -> Result<Json<Vec<Summary>>> {
-    Ok(Json(run(s, move |s| s.list_for(&user)).await?))
+) -> Result<Json<Vec<Overview>>> {
+    Ok(Json(run(s, move |s| s.overview(&user)).await?))
 }
 
 async fn create_report(
@@ -282,6 +283,14 @@ async fn get_standing(
 
 async fn get_leaning(State(s): State<Store>, Path(id): Path<String>) -> Result<Json<Vec<Leaning>>> {
     Ok(Json(run(s, move |s| Ok(s.get(&id)?.leaning())).await?))
+}
+
+/// `null` for a report that replaces none.
+async fn get_changes(
+    State(s): State<Store>,
+    Path(id): Path<String>,
+) -> Result<Json<Option<Changes>>> {
+    Ok(Json(run(s, move |s| s.changes(&id)).await?))
 }
 
 async fn drop_line(

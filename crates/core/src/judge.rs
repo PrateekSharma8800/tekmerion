@@ -67,6 +67,17 @@ pub struct Leaning {
     pub check: Vec<String>,
 }
 
+/// How many lines there are of each kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Counts {
+    pub stands: usize,
+    pub not_checked: usize,
+    pub falls: usize,
+    pub check_again: usize,
+    pub no_source: usize,
+    pub dropped: usize,
+}
+
 #[derive(PartialEq)]
 enum Backing {
     None,
@@ -86,6 +97,21 @@ impl Report {
             done.push(standing);
         }
         done
+    }
+
+    pub fn counts(&self) -> Counts {
+        let mut all = Counts::default();
+        for line in self.judge() {
+            *match line.state {
+                State::Stands => &mut all.stands,
+                State::NotChecked => &mut all.not_checked,
+                State::Falls => &mut all.falls,
+                State::CheckAgain => &mut all.check_again,
+                State::NoSource => &mut all.no_source,
+                State::Dropped => &mut all.dropped,
+            } += 1;
+        }
+        all
     }
 
     /// What the report leans on, the heaviest source first. Sources that change

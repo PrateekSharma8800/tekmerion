@@ -161,6 +161,9 @@ where
 struct Pasted {
     title: String,
     text: String,
+    /// The id of the draft this is a new version of.
+    #[serde(default)]
+    replaces: Option<String>,
 }
 
 async fn save_text<T, H>(
@@ -174,7 +177,9 @@ where
 {
     // A long draft takes a moment to read, so it runs where it holds nobody up.
     let read = blocking(jobs.store().clone(), move |_| {
-        Ok(draft::read(new.title, &new.text)?)
+        let mut read = draft::read(new.title, &new.text)?;
+        read.replaces = new.replaces;
+        Ok(read)
     });
     Ok((
         StatusCode::CREATED,

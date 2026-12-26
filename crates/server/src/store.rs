@@ -10,14 +10,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tekmerion_core::{
-    Claim, Kind, Line, LinkedBy, Links, NewClaim, NewDraft, NewLine, NewSource, Notice, Problem,
-    Report, Review, Source, Suggestion, Verdict,
+    Changes, Claim, Counts, Kind, Line, LinkedBy, Links, NewClaim, NewDraft, NewLine, NewSource,
+    Notice, Problem, Report, Review, Source, Suggestion, Verdict,
 };
 
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 9] = [
+const STEPS: [&str; 10] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -27,6 +27,9 @@ const STEPS: [&str; 9] = [
     include_str!("resets.sql"),
     include_str!("space.sql"),
     "ALTER TABLE jobs ADD COLUMN found TEXT;",
+    // The draft that this one is a new version of.
+    "ALTER TABLE reports ADD COLUMN before TEXT REFERENCES reports (id) ON DELETE SET NULL;
+     CREATE INDEX reports_by_before ON reports (before);",
 ];
 
 #[derive(Debug)]
@@ -129,6 +132,16 @@ pub struct Summary {
     pub title: String,
     pub created_at: String,
     pub saved_run: Option<String>,
+    /// The earlier version of this draft, if there is one.
+    pub before: Option<String>,
+}
+
+/// One of the user's reports, with how its lines stand now.
+#[derive(Debug, Serialize)]
+pub struct Overview {
+    #[serde(flatten)]
+    pub summary: Summary,
+    pub lines: Counts,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,6 +278,17 @@ impl Store {
             let now = now(tx)?;
             let mut report = Report::new(id.clone(), Kind::Draft, &new.title, &now)?;
             insert_report(tx, &report, Some(owner))?;
+            if let Some(before) = &new.replaces {
+                let set = tx.execute(
+                    "UPDATE reports SET before = ?2 WHERE id = ?1 AND EXISTS (
+                         SELECT 1 FROM reports
+                         WHERE id = ?2 AND owner = ?3 AND kind = ?4 AND saved_run IS NULL)",
+                    params![id, before, owner.id, word(&Kind::Draft)?],
+                )?;
+                if set == 0 {
+                    return Err(Problem::NotFound(format!("draft {before}")).into());
+                }
+            }
             log(tx, &id, Who::User, "report_created", &id, &report)?;
 
             let mut sources = Vec::with_capacity(new.references.len());
@@ -413,6 +437,37 @@ impl Store {
         self.summaries("owner = ?1", [&owner.id])
     }
 
+    /// The user's reports, newest first, with how their lines stand.
+    pub fn overview(&self, owner: &User) -> Result<Vec<Overview>> {
+        let mut all = Vec::new();
+        for summary in self.list_for(owner)? {
+            // One at a time, so a long list doesn't hold everyone else up.
+            let report = match self.get(&summary.id) {
+                Err(Error::Problem(Problem::NotFound(_))) => continue, // just deleted
+                report => report?,
+            };
+            let lines = report.counts();
+            all.push(Overview { summary, lines });
+        }
+        Ok(all)
+    }
+
+    /// What this draft changed since the version before it, if there is one.
+    pub fn changes(&self, id: &str) -> Result<Option<Changes>> {
+        let (report, old) = {
+            let mut db = self.db();
+            let tx = db.transaction()?;
+            let report = load(&tx, id)?;
+            let sql = "SELECT before FROM reports WHERE id = ?1";
+            let before: Option<String> = tx.query_row(sql, [id], |r| r.get(0))?;
+            let Some(before) = before else {
+                return Ok(None);
+            };
+            (report, load(&tx, &before)?)
+        };
+        Ok(Some(report.changes_since(&old)))
+    }
+
     pub fn owns(&self, user: &User, report: &str) -> Result<bool> {
         Ok(self.db().query_row(
             "SELECT EXISTS (SELECT 1 FROM reports WHERE id = ?1 AND owner = ?2)",
@@ -444,7 +499,7 @@ impl Store {
     fn summaries(&self, which: &str, values: impl rusqlite::Params) -> Result<Vec<Summary>> {
         let db = self.db();
         let mut query = db.prepare(&format!(
-            "SELECT id, kind, title, created_at, saved_run FROM reports
+            "SELECT id, kind, title, created_at, saved_run, before FROM reports
              WHERE {which} ORDER BY rowid DESC"
         ))?;
         let rows = query.query_map(values, |r| {
@@ -454,6 +509,7 @@ impl Store {
                 title: r.get(2)?,
                 created_at: r.get(3)?,
                 saved_run: r.get(4)?,
+                before: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
