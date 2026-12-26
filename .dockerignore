@@ -1,0 +1,7 @@
+# Only what the Dockerfile needs. Never a key, and never a database.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+**/*.db
+**/.env*

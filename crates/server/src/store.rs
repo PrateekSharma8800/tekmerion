@@ -33,6 +33,10 @@ pub enum Error {
     NotSignedIn,
     WrongPassword,
     TooManyTries,
+    /// Too many new accounts at once, whoever is making them.
+    TooManyAccounts,
+    /// The database has reached the size it may have.
+    Full,
     Database(String),
 }
 
@@ -43,6 +47,13 @@ impl std::fmt::Display for Error {
             Error::NotSignedIn => write!(f, "sign in first"),
             Error::WrongPassword => write!(f, "the email or the password is wrong"),
             Error::TooManyTries => write!(f, "too many tries. Wait 15 minutes"),
+            Error::TooManyAccounts => {
+                write!(f, "too many new accounts right now. Try again in an hour")
+            }
+            Error::Full => write!(
+                f,
+                "there is no room for more right now. What is saved is safe"
+            ),
             Error::Database(m) => write!(f, "database: {m}"),
         }
     }
@@ -58,6 +69,9 @@ impl From<Problem> for Error {
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
+        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            return Error::Full;
+        }
         Error::Database(e.to_string())
     }
 }
@@ -127,6 +141,8 @@ pub struct SavedRun {
 
 const SAVED_RUN_VERSION: u32 = 1;
 const MAX_WHO: usize = 100;
+/// One user's reports, so nobody can fill the disk for everyone.
+const MAX_REPORTS: i64 = 100;
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
@@ -159,6 +175,23 @@ impl Store {
         tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
         tx.commit()?;
         Ok(Self(Arc::new(Mutex::new(db))))
+    }
+
+    /// How big the file may get, in MB. A change that needs more is refused with
+    /// [`Error::Full`], and reading and deleting still work. Without this the
+    /// disk could fill up, and then the backups fail too.
+    pub fn limit_size(&self, mb: u32) -> Result<()> {
+        let db = self.db();
+        let page: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        db.query_row(
+            &format!(
+                "PRAGMA max_page_count = {}",
+                (i64::from(mb) * 1024 * 1024 / page).max(1)
+            ),
+            [],
+            |_| Ok(()),
+        )?;
+        Ok(())
     }
 
     /// A report with no owner, which nobody can open over HTTP.
@@ -709,7 +742,24 @@ fn add_row(tx: &Transaction, report: &str, entry: &Entry) -> Result<()> {
     Ok(())
 }
 
+/// Asked before a run starts too, so its work isn't lost at the end.
+pub(crate) fn room_for_one(tx: &Transaction, owner: &User) -> Result<()> {
+    let have: i64 = tx.query_row(
+        "SELECT count(*) FROM reports WHERE owner = ?1",
+        [&owner.id],
+        |r| r.get(0),
+    )?;
+    if have >= MAX_REPORTS {
+        let why = format!("you have {MAX_REPORTS} reports, which is the most. Delete one first");
+        return Err(Problem::Invalid(why).into());
+    }
+    Ok(())
+}
+
 fn insert_report(tx: &Transaction, report: &Report, owner: Option<&User>) -> Result<()> {
+    if let Some(owner) = owner {
+        room_for_one(tx, owner)?;
+    }
     tx.execute(
         "INSERT INTO reports (id, kind, title, created_at, saved_run, owner)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

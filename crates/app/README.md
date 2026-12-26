@@ -85,6 +85,24 @@ cargo run -p app -- --restore backups/tekmerion-2026-12-26.db
 
 A report that was deleted after that day comes back too, so delete it again.
 
+## Online
+
+`Dockerfile` builds the program for a host. GitHub builds it on every pull request, and checks that a report is still there after a restart. `railway.json` has the settings for Railway.
+
+| Setting | On the host |
+|---|---|
+| A disk at `/data` | Needed. The database and the backups are there, and without it every new version starts empty |
+| `PORT` | `4000`, so the host knows where to ask |
+| `RAILWAY_RUN_UID` | `0`. Railway's disks belong to root |
+| `TEKMERION_DB_MB` | How big the database may get. Seven backups are on the same disk, so use a tenth of it: `50` for 500 MB |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENALEX_API_KEY` | From `.env`. Set them on the host, never in the repo |
+
+The website finds the backend through `TEKMERION_BACKEND`, set on Vercel, such as `https://example.up.railway.app`. It is read when the website is built, so build it again after a change.
+
+Run only one copy. SQLite, the queue and the limits all live in one program.
+
+If a host lets the program sleep when nobody uses it, the daily backup and the daily check for retractions wait until it is awake.
+
 ## Private drafts
 
 The agents don't touch a report with `kind: draft` unless `TEKMERION_PRIVATE_AI=1`. Set that only when the Gemini key belongs to a project with billing turned on. `crates/server/README.md` says why. Even then, the words of a fallen line go to OpenAlex and arXiv as a search.
