@@ -89,7 +89,7 @@ A paper that was found but not used stays in the report, with no claims. The rea
 
 ## Checking again after a report is done
 
-Once a day every paper with a DOI, in every saved report, is looked up in Crossref again. What it finds goes into the report, so the lines change as they do after any retraction. If Crossref can't be reached at all, it tries again every hour.
+Once a day every paper with a DOI, in every saved report, is looked up in Crossref again. What it finds goes into the report, so the lines change as they do after any retraction. If Crossref can't be reached at all, it tries again every hour. A paper that got no answer, because Crossref was down or the program stopped, is also asked about again every hour, not only the next day.
 
 When a paper was retracted, its user gets one email. It names the lines that no longer stand. The same retraction is never mailed twice. For a private draft the email has only the line numbers, because an email passes through other companies.
 
