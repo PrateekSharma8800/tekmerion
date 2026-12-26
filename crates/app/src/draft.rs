@@ -74,6 +74,7 @@ pub(crate) fn read(title: String, text: &str) -> Result<NewDraft, Problem> {
         lines,
         references,
         other_dois,
+        replaces: None,
     })
 }
 

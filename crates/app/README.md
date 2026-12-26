@@ -66,6 +66,7 @@ A paper that was found but not used stays in the report, with no claims. The rea
 - What the draft leaves open is said in the title of a source, and never guessed: "Reference 2 is not in the list", or "Two references have the number 3".
 - If one reference has two DOIs, such as a paper and its preprint, both are looked up. The second becomes a source of its own, and the two count each other. So if either was retracted, the line needs a look.
 - Up to 500,000 characters.
+- A new version of a saved draft can say so with `"replaces": "<id of the earlier one>"`. Both stay, and `GET /api/reports/{report}/changes` on the new one compares them. What the user crossed out in the earlier one is not carried over.
 
 `POST /api/drafts` does the same for a draft that was already read:
 

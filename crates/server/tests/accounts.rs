@@ -65,6 +65,7 @@ fn routes(at: &str) -> Vec<(&'static str, String, Value)> {
         ("GET", "/saved-run", Value::Null),
         ("GET", "/standing", Value::Null),
         ("GET", "/leaning", Value::Null),
+        ("GET", "/changes", Value::Null),
         ("POST", "/sources", json!({ "title": "t" })),
         (
             "PUT",
@@ -427,6 +428,12 @@ fn a_user_has_a_limit_on_space() {
         assert!(saved < 20, "there is no limit");
     }
     assert_eq!(store.list_for(&me).unwrap().len(), saved, "half a draft");
+    // The most a user can have is still listed in a moment.
+    let start = std::time::Instant::now();
+    assert_eq!(store.overview(&me).unwrap().len(), saved);
+    let took = start.elapsed();
+    assert!(took.as_secs() < 10, "{took:?}");
+    println!("overview {took:?}");
     assert!(store.save_draft(&other, draft()).is_ok());
 
     // They can still work on what they have, but not for ever.
@@ -624,4 +631,97 @@ async fn a_reset_link_works_once_and_only_for_an_hour() {
     store.delete_account(&user).unwrap();
     // Windows keeps the file while the database is open.
     let _ = std::fs::remove_dir_all(folder);
+}
+
+fn version(title: &str, lines: &[&str], replaces: Option<&str>) -> NewDraft {
+    let line = |text: &&str| CitedLine {
+        text: text.to_string(),
+        cites: vec![0],
+    };
+    NewDraft {
+        title: title.into(),
+        lines: lines.iter().map(line).collect(),
+        references: vec![NewSource {
+            title: "Ada (2020). Tests.".into(),
+            ..NewSource::default()
+        }],
+        replaces: replaces.map(String::from),
+        ..NewDraft::default()
+    }
+}
+
+#[tokio::test]
+async fn a_new_version_shows_what_changed() {
+    let store = Store::in_memory().unwrap();
+    let app = app(store.clone(), false);
+    let cookie = join(&app, "me@test.in").await;
+    let me = store
+        .session_user(cookie.split_once('=').unwrap().1)
+        .unwrap()
+        .unwrap();
+    let other = store.sign_up("other@test.in", "a long password").unwrap();
+
+    let old = version("One", &["Tests help [1].", "Sleep helps [1]."], None);
+    let old = store.save_draft(&me, old).unwrap().id;
+    store.cross_out(&old, "s1", true, Who::User).unwrap();
+    let lines = &["Tests help [1].", "Food helps [1]."];
+    let new = store
+        .save_draft(&me, version("Two", lines, Some(&old)))
+        .unwrap()
+        .id;
+
+    let get = async |path: String| send(&app, &cookie, "GET", &path, Value::Null).await;
+    let (_, _, list) = get("/api/reports".into()).await;
+    assert_eq!(
+        (&list[0]["id"], &list[0]["before"]),
+        (&json!(new), &json!(old))
+    );
+    assert_eq!(list[0]["lines"]["not_checked"], 2);
+    assert_eq!(list[1]["lines"]["falls"], 2);
+    assert!(list[1]["before"].is_null());
+
+    let (status, _, changes) = get(format!("/api/reports/{new}/changes")).await;
+    assert_eq!(status, StatusCode::OK);
+    let line = |n: usize| &changes["lines"][n];
+    // The first line has the same words, and it stands differently.
+    assert_eq!(
+        (&line(0)["was"], &line(0)["words"], &line(0)["state_before"]),
+        (&json!("l1"), &json!("same"), &json!("falls"))
+    );
+    assert_eq!(
+        (&line(1)["line"], &line(1)["words"]),
+        (&json!("l2"), &json!("new"))
+    );
+    assert_eq!(changes["lines_gone"][0]["text"], "Sleep helps [1].");
+    assert_eq!(changes["sources_gone"], json!([]));
+
+    // Only the user's own drafts can be replaced.
+    let question = store
+        .create_for(&me, Kind::Question, "Why?", Who::User)
+        .unwrap()
+        .id;
+    let copy = store.save_run(&old).unwrap();
+    let copy = store.open_run_for(&me, &copy, Who::User).unwrap().id;
+    let theirs = store
+        .save_draft(&other, version("T", lines, None))
+        .unwrap()
+        .id;
+    let have = store.list_for(&me).unwrap().len();
+    for wrong in ["nothing", &question, &copy, &theirs] {
+        let draft = version("Two", lines, Some(wrong));
+        assert!(store.save_draft(&me, draft).is_err(), "{wrong}");
+    }
+    assert_eq!(store.list_for(&me).unwrap().len(), have);
+
+    // Without the earlier version there is nothing to compare with.
+    store.delete(&old).unwrap();
+    let (status, _, changes) = get(format!("/api/reports/{new}/changes")).await;
+    assert_eq!((status, changes), (StatusCode::OK, Value::Null));
+    let (_, _, list) = get("/api/reports".into()).await;
+    let kept = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == json!(new));
+    assert!(kept.unwrap()["before"].is_null());
 }

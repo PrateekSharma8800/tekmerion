@@ -265,6 +265,10 @@ async fn a_paper_that_got_no_answer_is_asked_about_again_the_same_day() {
     assert_eq!(status, StatusCode::CREATED, "{reply}");
     let id = serde_json::from_str::<Value>(&reply).unwrap()["id"].clone();
     let id = id.as_str().unwrap();
+    // It can say which draft it replaces, and that one must be there.
+    let again = json!({ "title": "T", "text": text, "replaces": "nothing" }).to_string();
+    let (status, _) = send(&router, "POST", "/api/drafts/text", &cookie, &again).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     // Crossref gives no answer about the second one, three times.
     let tries = |doi: &str| {
         let asked = web.asked.lock().unwrap();

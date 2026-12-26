@@ -4,11 +4,13 @@
 //! One shape serves both ways in: a draft the user pasted, and a report we
 //! wrote. `example-report.json` shows it in full.
 
+mod changes;
 mod judge;
 
 use serde::{Deserialize, Serialize};
 
-pub use judge::{Leaning, Reason, Standing, State};
+pub use changes::{Changes, Gone, LineChange, Words};
+pub use judge::{Counts, Leaning, Reason, Standing, State};
 
 const MAX_TITLE: usize = 500;
 const MAX_TEXT: usize = 5_000;
@@ -180,6 +182,9 @@ pub struct NewDraft {
     pub references: Vec<NewSource>,
     #[serde(default)]
     pub other_dois: Vec<OtherDoi>,
+    /// The id of the draft this is a new version of.
+    #[serde(default)]
+    pub replaces: Option<String>,
 }
 
 /// A second DOI in one reference, such as that of the preprint. It is looked up
