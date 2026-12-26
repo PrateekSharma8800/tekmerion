@@ -5,6 +5,7 @@
 //! the record with its quote, and no line is linked to it. The user does that,
 //! or doesn't. A paper that does neither is not saved.
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -28,7 +29,7 @@ and otherwise \"neither\". A quote that only asks for more research, gives a \
 limit or speaks of something narrower or different is \"neither\".";
 
 /// What was found for one line.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct Second {
     pub line: String,
     /// Claims from other papers that back the line. Both lists empty means
@@ -38,7 +39,7 @@ pub struct Second {
     pub against: Vec<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct SecondSearch {
     /// The lines searched for, those on the heaviest paper first.
     pub lines: Vec<Second>,
