@@ -1747,6 +1747,7 @@ name = "search"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "flate2",
  "html2text",
  "pdf-extract",
  "regex",

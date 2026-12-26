@@ -3,6 +3,7 @@
 mod arxiv;
 mod discovery;
 mod draft;
+mod draft_file;
 mod extract;
 mod http;
 mod includes;
@@ -18,6 +19,7 @@ pub use discovery::Discovery;
 pub use draft::{
     Draft, DraftLine, DraftRef, find_dois, parse_draft, parse_refs, read_lines, split_draft,
 };
+pub use draft_file::{MAX_DRAFT_BYTES, read_docx_draft, read_draft_bytes, read_pdf_draft};
 pub use extract::extract;
 pub use http::{Fetch, Page, Web};
 pub use includes::{

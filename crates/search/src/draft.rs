@@ -24,6 +24,8 @@ pub struct DraftLine {
     pub text: String,
     pub cites: Vec<usize>,
     pub unchecked: Vec<usize>,
+    /// Author-year citations, as written, that match no single reference.
+    pub unmatched: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -697,6 +699,10 @@ fn cut_block(s: &str) -> Vec<String> {
 }
 
 pub fn read_lines(body: &str, known: &HashSet<usize>) -> Vec<DraftLine> {
+    read_lines_inner(body, known, true)
+}
+
+fn read_lines_inner(body: &str, known: &HashSet<usize>, numeric_cites: bool) -> Vec<DraftLine> {
     static WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let body = clean(body);
     let hits = find_cites(&body, known);
@@ -715,17 +721,23 @@ pub fn read_lines(body: &str, known: &HashSet<usize>) -> Vec<DraftLine> {
         .flat_map(|b| cut_block(&b))
         .map(|piece| {
             let mut cites = Vec::new();
+            let mut unmatched = Vec::new();
             let mut text = String::with_capacity(piece.len());
             for ch in piece.chars() {
                 if ch == C {
                     let h = &hits[used];
                     used += 1;
-                    for &n in &h.nums {
-                        if !cites.contains(&n) {
-                            cites.push(n);
+                    let raw = WS_RE.replace_all(&h.raw, " ").into_owned();
+                    if numeric_cites {
+                        for &n in &h.nums {
+                            if !cites.contains(&n) {
+                                cites.push(n);
+                            }
                         }
+                    } else if !unmatched.contains(&raw) {
+                        unmatched.push(raw.clone());
                     }
-                    text.push_str(&WS_RE.replace_all(&h.raw, " "));
+                    text.push_str(&raw);
                 } else {
                     text.push(ch);
                 }
@@ -735,21 +747,56 @@ pub fn read_lines(body: &str, known: &HashSet<usize>) -> Vec<DraftLine> {
                 text,
                 cites,
                 unchecked: Vec::new(),
+                unmatched,
             }
         })
         .collect()
 }
 
 pub fn parse_draft(text: &str) -> Draft {
+    parse_draft_with_notes(text, &[])
+}
+
+fn is_numbered_list(refs: &[DraftRef], refs_text: &str) -> bool {
+    !refs.is_empty()
+        && refs_text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .and_then(match_ref_prefix)
+            .is_some_and(|(_, n, _)| n <= 3)
+}
+
+/// Like [`parse_draft`], with footnotes and endnotes read as lines of their own
+/// after the body, so nothing in a note can join the reference list.
+pub fn parse_draft_with_notes(text: &str, notes: &[String]) -> Draft {
     let (body, refs_text) = split_draft(text);
-    let refs = parse_refs(&refs_text);
-    let known: HashSet<usize> = refs.iter().map(|r| r.n).collect();
+    let mut refs = parse_refs(&refs_text);
+    let mut authors = Vec::new();
+    let mut author_year = false;
+    if !refs_text.trim().is_empty() && !is_numbered_list(&refs, &refs_text) {
+        let (ay_refs, ay_authors) = parse_author_year_refs(&refs_text);
+        if !ay_refs.is_empty() {
+            refs = ay_refs;
+            authors = ay_authors;
+            author_year = true;
+        }
+    }
+    let known: HashSet<usize> = if author_year {
+        HashSet::new()
+    } else {
+        refs.iter().map(|r| r.n).collect()
+    };
+    let mut lines = read_lines_inner(&body, &known, !author_year);
+    for note in notes {
+        lines.extend(read_lines_inner(note, &known, !author_year));
+    }
+    attach_author_year_cites(&mut lines, &authors);
     let checked: HashSet<usize> = refs
         .iter()
         .filter(|r| !r.clash && !r.dois.is_empty())
         .map(|r| r.n)
         .collect();
-    let mut lines = read_lines(&body, &known);
     for line in &mut lines {
         line.unchecked = line
             .cites
@@ -759,4 +806,227 @@ pub fn parse_draft(text: &str) -> Draft {
             .collect();
     }
     Draft { refs, lines }
+}
+
+/// A surname, with the particles that can come before it, as in "de Vries".
+const NAME: &str = r"(?:(?:de|del|della|di|da|dos|du|la|le|van|von|der|den|ter|ten|el|bin|ibn)\s+)*\p{Lu}[\p{L}'’-]{1,40}";
+const YEAR: &str = r"(?:19|20)\d{2}[a-z]?";
+
+/// Who wrote a reference in an author-year list, and when.
+struct Authors {
+    n: usize,
+    first: String,
+    second: Option<String>,
+    year: String,
+}
+
+fn name_key(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('’', "'")
+        .to_lowercase()
+}
+
+/// A row starts a reference only with a surname (or organization name)
+/// followed by initials, a first name, a second author, "et al." or the year.
+/// A wrapped row that merely holds a year does not.
+fn reference_start(row: &str) -> Option<(String, String, String)> {
+    static START_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"^["“‘'*_\s]*({NAME})(?:,\s*(?:\p{{Lu}}\.[\s-]*)+|,\s*\p{{Lu}}[\p{{L}}'’-]+\.?|\s+(?:and|&)\s|\s+et\s+al\b|\s*\(\s*{YEAR}|,\s*{YEAR})"#
+        ))
+        .unwrap()
+    });
+    static ORG_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"^["“‘'*_\s]*(\p{{Lu}}[\p{{L}}&'’-]+(?:\s+(?:\p{{Lu}}[\p{{L}}&'’-]*|of|and|for|the|in|on)){{0,7}})\.?\s*\(\s*{YEAR}\s*\)"#
+        ))
+        .unwrap()
+    });
+    static YEAR_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\b({YEAR})\b")).unwrap());
+    let first = START_RE
+        .captures(row)
+        .or_else(|| ORG_RE.captures(row))?
+        .get(1)?
+        .as_str()
+        .to_string();
+    let year = YEAR_RE.captures(row)?.get(1)?;
+    if year.start() > 300 {
+        return None;
+    }
+    let authors = row[..year.start()].to_string();
+    Some((first, authors, year.as_str().to_lowercase()))
+}
+
+fn broken_doi_end(text: &str) -> bool {
+    static BROKEN_DOI_END_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"10\.\d{4,9}/\S*[-/_]$").unwrap());
+    BROKEN_DOI_END_RE.is_match(text)
+}
+
+fn cont_start(text: &str) -> bool {
+    static CONT_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w(]").unwrap());
+    CONT_START_RE.is_match(text)
+}
+
+fn ends_with_doi_or_link(row: &str) -> bool {
+    static END_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:10\.\d{4,9}/\S+|https?://\S+|arxiv:\S+)\s*$").unwrap()
+    });
+    let trimmed = row.trim();
+    END_RE.is_match(trimmed) && !trimmed.ends_with(['-', '/', '_', '.']) && !broken_doi_end(trimmed)
+}
+
+/// The surnames in an author list such as "Wang, X., & Fan, Y." or "Wang and Fan".
+fn surnames(authors: &str) -> Vec<String> {
+    static NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^{NAME}$")).unwrap());
+    static SPLIT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r",|&|\band\b|\bet\s+al\b\.?").unwrap());
+    SPLIT_RE
+        .split(authors.trim_end_matches(['(', ' ', '.', ',']))
+        .map(|t| {
+            t.trim()
+                .trim_matches(['"', '“', '‘', '\'', '*', '_'])
+                .trim()
+        })
+        .filter(|t| NAME_RE.is_match(t))
+        .map(name_key)
+        .collect()
+}
+
+fn parse_author_year_refs(text: &str) -> (Vec<DraftRef>, Vec<Authors>) {
+    let cleaned = clean(text);
+    let mut entries: Vec<String> = Vec::new();
+    let mut prev_ended = false;
+    for raw_row in cleaned.split('\n') {
+        let row = raw_row.trim();
+        if row.is_empty() {
+            continue;
+        }
+        if !entries.is_empty() && is_after_refs(row) {
+            break;
+        }
+        if prev_ended || reference_start(row).is_some() || entries.is_empty() {
+            entries.push(row.to_string());
+        } else if let Some(last) = entries.last_mut() {
+            let cut = broken_doi_end(last) && cont_start(row);
+            if !cut {
+                last.push(' ');
+            }
+            last.push_str(row);
+        }
+        prev_ended = ends_with_doi_or_link(row);
+    }
+
+    let mut refs = Vec::with_capacity(entries.len());
+    let mut authors = Vec::new();
+    for (idx, text) in entries.into_iter().enumerate() {
+        let n = idx + 1;
+        let parsed = reference_start(&text);
+        if let Some((first, list, year)) = &parsed {
+            authors.push(Authors {
+                n,
+                first: name_key(first),
+                second: surnames(list).into_iter().nth(1),
+                year: year.clone(),
+            });
+        }
+        let dois = if parsed.is_some() {
+            find_dois(&text)
+        } else {
+            Vec::new()
+        };
+        let unchecked_reason = dois.is_empty().then_some("no DOI found");
+        refs.push(DraftRef {
+            n,
+            text,
+            dois,
+            clash: false,
+            unchecked_reason,
+        });
+    }
+    (refs, authors)
+}
+
+/// The one reference a citation names, or nothing when none or several fit.
+fn resolve(authors: &[Authors], first: &str, second: Option<&str>, year: &str) -> Option<usize> {
+    let (first, second) = (name_key(first), second.map(name_key));
+    let mut hits = authors.iter().filter(|a| {
+        a.first == first
+            && a.year == year
+            && second.as_ref().is_none_or(|s| a.second.as_ref() == Some(s))
+    });
+    let hit = hits.next()?;
+    hits.next().is_none().then_some(hit.n)
+}
+
+fn is_month_year(item: &str) -> bool {
+    static MONTH_YEAR_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?,?\s+{YEAR}$"
+        ))
+        .unwrap()
+    });
+    MONTH_YEAR_RE.is_match(item.trim())
+}
+
+fn attach_author_year_cites(lines: &mut [DraftLine], authors: &[Authors]) {
+    static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(([^()]{4,160})\)").unwrap());
+    static ORG_OR_NAME: &str =
+        r"(?:\p{Lu}[\p{L}&'’-]+(?:\s+(?:\p{Lu}[\p{L}&'’-]*|of|and|for|the|in|on)){0,7})";
+    static ITEM_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"^\s*(?:(?:see(?:\s+also)?|e\.g\.|cf\.|also)[\s,]+)*({NAME}|{ORG_OR_NAME})(?:\s+(?:and|&)\s+({NAME})|\s+et\s+al\.?)?,?\s+({YEAR})(?:\s*,\s*(?:pp?\.|ch\.|chapter)\s*[\d–-]+)?\s*$"
+        ))
+        .unwrap()
+    });
+    static ENDS_IN_YEAR_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\p{{L}}.*\b{YEAR}$")).unwrap());
+    static NARRATIVE_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\b({NAME})(?:\s+(?:and|&)\s+({NAME})|\s+et\s+al\.?)?\s+\(({YEAR})\)"
+        ))
+        .unwrap()
+    });
+
+    for line in lines {
+        for group in PAREN_RE.captures_iter(&line.text) {
+            for raw_item in group[1].split(';') {
+                let written = raw_item.trim();
+                if written.is_empty() || is_month_year(written) {
+                    continue;
+                }
+                if let Some(c) = ITEM_RE.captures(written) {
+                    let second = c.get(2).map(|m| m.as_str());
+                    match resolve(authors, &c[1], second, &c[3].to_lowercase()) {
+                        Some(n) if !line.cites.contains(&n) => line.cites.push(n),
+                        Some(_) => {}
+                        None if !line.unmatched.iter().any(|u| u == written) => {
+                            line.unmatched.push(written.to_string());
+                        }
+                        None => {}
+                    }
+                } else if ENDS_IN_YEAR_RE.is_match(written)
+                    && !line.unmatched.iter().any(|u| u == written)
+                {
+                    line.unmatched.push(written.to_string());
+                }
+            }
+        }
+        for c in NARRATIVE_RE.captures_iter(&line.text) {
+            let written = c[0].trim();
+            let second = c.get(2).map(|m| m.as_str());
+            match resolve(authors, &c[1], second, &c[3].to_lowercase()) {
+                Some(n) if !line.cites.contains(&n) => line.cites.push(n),
+                Some(_) => {}
+                None if !line.unmatched.iter().any(|u| u == written) => {
+                    line.unmatched.push(written.to_string());
+                }
+                None => {}
+            }
+        }
+        line.cites.sort_unstable();
+    }
 }
