@@ -169,6 +169,7 @@ fn open(file: &Path, mood: Mood, limits: Limits) -> Program {
         limits,
         private_ai: false,
         alerts: Arc::new(Alerts::new(None)),
+        program: env!("CARGO_BIN_EXE_app").into(),
     };
     let jobs = Jobs::new(store.clone(), runs, setup);
     Program {

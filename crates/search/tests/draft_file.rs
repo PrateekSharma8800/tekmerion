@@ -315,3 +315,23 @@ Kestin, G. (2025). AI tutoring outperforms active learning. https://doi.org/10.1
     assert_eq!(draft.refs[0].dois, vec!["10.1038/s41598-025-97652-6"]);
     assert_eq!(draft.lines[0].cites, vec![1]);
 }
+
+#[test]
+fn a_heading_above_a_numbered_list_changes_nothing() {
+    let list = "[1] Kestin, G. (2025). Tutors. 10.1000/a\n[2] Bastani, H. (2025). AI. 10.1000/b";
+    for heading in ["", "Books and papers\n", "Page 12\n\n"] {
+        let draft = parse_draft(&format!("It helps [1, 2].\n\nReferences\n{heading}{list}"));
+        assert_eq!(draft.lines[0].cites, vec![1, 2], "{heading:?}");
+        assert_eq!(draft.refs.len(), 2);
+    }
+}
+
+#[test]
+fn a_doi_that_wraps_after_its_slash_is_whole() {
+    let draft = parse_draft(
+        "It hurts (Bastani, 2025).\n\nReferences\nBastani, H. (2025). AI. \
+         https://doi.org/10.1073/\npnas.2422633122\nKestin, G. (2025). Tutors. 10.1000/a",
+    );
+    assert_eq!(draft.refs.len(), 2);
+    assert_eq!(draft.refs[0].dois, vec!["10.1073/pnas.2422633122"]);
+}

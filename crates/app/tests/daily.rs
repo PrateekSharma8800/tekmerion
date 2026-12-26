@@ -95,6 +95,7 @@ fn program() -> Program {
         limits: Limits::default(),
         private_ai: false,
         alerts: Arc::new(Alerts::new(None)),
+        program: env!("CARGO_BIN_EXE_app").into(),
     };
     let jobs = Jobs::new(store.clone(), agents::Store::in_memory().unwrap(), setup);
     let router = router(store.clone(), false, jobs.clone(), None);

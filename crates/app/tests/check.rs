@@ -132,6 +132,7 @@ fn open(file: &Path, private_ai: bool, budget: i64) -> Program {
         },
         private_ai,
         alerts: Arc::new(Alerts::new(None)),
+        program: env!("CARGO_BIN_EXE_app").into(),
     };
     let jobs = Jobs::new(store.clone(), agents::Store::open(file).unwrap(), setup);
     Program {

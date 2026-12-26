@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use search::{DraftRef, parse_draft};
+use search::{Draft, DraftRef, parse_draft};
 use tekmerion_core::{CitedLine, NewDraft, NewSource, OtherDoi, Problem};
 
 /// More than the longest draft that fits, which is 1,000 lines.
@@ -13,20 +13,24 @@ const MAX_LINE: usize = 5_000;
 const MAX_TITLE: usize = 500;
 
 pub(crate) fn read(title: String, text: &str) -> Result<NewDraft, Problem> {
-    let no = |why: String| Err(Problem::Invalid(why));
     if text.chars().count() > MAX_CHARS {
-        return no(format!(
+        return Err(Problem::Invalid(format!(
             "a draft can have at most {MAX_CHARS} characters. Try one chapter at a time"
-        ));
+        )));
     }
-    let draft = parse_draft(text);
-    if draft.refs.is_empty() && draft.lines.iter().all(|l| l.cites.is_empty()) {
+    make(title, parse_draft(text))
+}
+
+pub(crate) fn make(title: String, draft: Draft) -> Result<NewDraft, Problem> {
+    let no = |why: &str| Err(Problem::Invalid(why.to_string()));
+    let mut cited = draft.lines.iter();
+    if draft.refs.is_empty() && cited.all(|l| l.cites.is_empty() && l.unmatched.is_empty()) {
         return no(
-            "no citations such as [1] were found, and no numbered list of references".into(),
+            "no citations such as [1] or (Wang, 2025) were found, and no list of references",
         );
     }
     if draft.lines.is_empty() {
-        return no("only a list of references was found, and no lines above it".into());
+        return no("only a list of references was found, and no lines above it");
     }
     if let Some(long) = draft
         .lines
@@ -34,7 +38,7 @@ pub(crate) fn read(title: String, text: &str) -> Result<NewDraft, Problem> {
         .find(|l| l.text.chars().count() > MAX_LINE)
     {
         let start = cut(&long.text, 60);
-        return no(format!(
+        return no(&format!(
             "the line that starts with \"{start}\" is longer than {MAX_LINE} characters"
         ));
     }
@@ -42,6 +46,7 @@ pub(crate) fn read(title: String, text: &str) -> Result<NewDraft, Problem> {
     let mut references = Vec::with_capacity(draft.refs.len());
     let mut other_dois = Vec::new();
     let mut place: HashMap<usize, usize> = HashMap::new();
+    let mut open: HashMap<String, usize> = HashMap::new();
     for reference in &draft.refs {
         let at = references.len();
         place.insert(reference.n, at);
@@ -59,6 +64,17 @@ pub(crate) fn read(title: String, text: &str) -> Result<NewDraft, Problem> {
             cites.push(*place.entry(n).or_insert_with(|| {
                 references.push(NewSource {
                     title: format!("Reference {n} is not in the list"),
+                    ..NewSource::default()
+                });
+                references.len() - 1
+            }));
+        }
+        for written in line.unmatched {
+            let written = cut(&written, 100);
+            let title = format!("The list has no one reference for \"{written}\"");
+            cites.push(*open.entry(written).or_insert_with(|| {
+                references.push(NewSource {
+                    title,
                     ..NewSource::default()
                 });
                 references.len() - 1
@@ -170,6 +186,21 @@ mod tests {
         assert_eq!(urls[0], None);
         let cites: Vec<_> = draft.lines.iter().map(|l| l.cites.clone()).collect();
         assert_eq!(cites, [vec![0, 2], vec![5], vec![]]);
+    }
+
+    #[test]
+    fn a_citation_by_name_that_fits_no_reference_is_said() {
+        let draft = read(
+            "It helps (Kestin, 2025; Smith, 2019). It hurts (Smith, 2019).\n\nReferences\n\
+             Kestin, G. (2025). Tutors. https://doi.org/10.1000/a",
+        );
+        assert_eq!(draft.references.len(), 2);
+        assert_eq!(
+            draft.references[1].title,
+            "The list has no one reference for \"Smith, 2019\""
+        );
+        let cites: Vec<_> = draft.lines.iter().map(|l| l.cites.clone()).collect();
+        assert_eq!(cites, [vec![0, 1], vec![1]]);
     }
 
     #[test]

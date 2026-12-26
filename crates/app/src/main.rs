@@ -1,13 +1,19 @@
+use std::alloc::System;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::{Http, Keys, Tier, setting};
 use app::{
-    Alerts, Jobs, Limits, Post, Setup, Smtp, back_up_daily, check_papers_daily, router, send_resets,
+    Alerts, Jobs, Limits, MAX_FILE_MEMORY, Post, READ_FILE, Setup, Smtp, back_up_daily,
+    check_papers_daily, read_file, router, send_resets,
 };
 use search::Web;
 use server::{Store, restore};
 use tokio::process::{Child, Command};
+
+/// Has a limit only while it reads a file.
+#[global_allocator]
+static MEMORY: cap::Cap<System> = cap::Cap::new(System, usize::MAX);
 
 type Failed = Box<dyn std::error::Error>;
 
@@ -16,6 +22,12 @@ async fn main() -> Result<(), Failed> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (web, backup) = match args[..] {
+        [READ_FILE] => {
+            MEMORY
+                .set_limit(MAX_FILE_MEMORY)
+                .map_err(|()| "already over the limit")?;
+            return Ok(read_file(std::io::stdin(), std::io::stdout())?);
+        }
         [] => (false, None),
         ["--web"] => (true, None),
         ["--restore", file] => (false, Some(PathBuf::from(file))),
@@ -67,6 +79,7 @@ async fn main() -> Result<(), Failed> {
         },
         private_ai: var("TEKMERION_PRIVATE_AI", "") == "1",
         alerts: alerts.clone(),
+        program: std::env::current_exe()?,
     };
     let jobs = Jobs::new(store.clone(), runs, setup);
     println!("Backend: http://{address}, saving to {file}");
