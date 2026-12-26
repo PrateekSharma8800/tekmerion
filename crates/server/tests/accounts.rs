@@ -622,5 +622,6 @@ async fn a_reset_link_works_once_and_only_for_an_hour() {
     let user = user.unwrap().unwrap();
     store.start_reset("me@test.in").unwrap().unwrap();
     store.delete_account(&user).unwrap();
-    std::fs::remove_dir_all(folder).unwrap();
+    // Windows keeps the file while the database is open.
+    let _ = std::fs::remove_dir_all(folder);
 }
