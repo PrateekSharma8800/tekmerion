@@ -34,3 +34,16 @@ The Skeptic compares claims for disagreements against the first 4,500 characters
 Extractor, Skeptic and Analyst. `suggest_repairs` asks the Writer for new wording for each fallen line and saves it as a
 suggestion; the line's own text never changes. Nothing checks that wording against the quotes, so it stays an offer for
 the user to read.
+
+## Checking a draft
+
+`check_draft` takes the lines and references of a pasted draft and saves a report of kind `draft`.
+
+- For each line and each source it cites, Gemini picks the words in the paper that back the line. A quote that is not in the paper is dropped. The Skeptic then judges whether it backs the line.
+- A paper listed twice is one source.
+- No quote is shown as `not_supported`, and a quote that could not be matched as `unclear`. A paper that would not open is `could_not_open`. A paper longer than 60,000 characters with no quote found is `unclear`.
+- The draft's words are never changed. `suggest_repairs` and crossing out work as for a written report.
+- The caller says whether the providers don't train on the text (`private_ai`). If not, nothing is sent.
+- The caller gives the lines and references (#31) and, through `Papers`, opens the papers. No route in `app` calls this yet.
+
+Try it with made-up text: `cargo run -p agents --example draft`.

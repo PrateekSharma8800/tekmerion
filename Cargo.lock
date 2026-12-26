@@ -34,6 +34,7 @@ version = "0.1.0"
 dependencies = [
  "reqwest",
  "rusqlite",
+ "search",
  "serde",
  "serde_json",
  "server",
