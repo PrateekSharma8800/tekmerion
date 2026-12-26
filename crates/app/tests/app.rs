@@ -44,7 +44,7 @@ impl Transport for Ai {
         let body = if url.contains("groq") {
             let prompt = body["messages"][0]["content"].as_str().unwrap();
             let answers: Vec<Value> = (0..prompt.matches("\"n\":").count())
-                .map(|n| json!({ "n": n, "answer": { "verdict": "supported" } }))
+                .map(|n| json!({ "n": n, "answer": { "verdict": "supported", "stance": "backs" } }))
                 .collect();
             let text = json!({ "answers": answers }).to_string();
             json!({ "choices": [{ "finish_reason": "stop", "message": { "content": text } }],
@@ -395,16 +395,66 @@ async fn a_question_becomes_a_report_and_new_proof_is_found() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_second_paper_is_found_and_the_user_adds_it() {
+    let file = File::new("second");
+    let program = open(&file.db(), Mood::Fine, Limits::default());
+    let me = sign_up(&program, "me@example.com").await;
+    let other = sign_up(&program, "other@example.com").await;
+    let run = ask(&program, &me).await;
+    settled(&program, &me, &run).await;
+    let job = approve(&program, &me, &run).await;
+    assert!(job["found"].is_null());
+    let at = format!("/api/reports/{}", job["report"].as_str().unwrap());
+
+    let second = format!("{at}/second");
+    let (status, _, _) = send(&program.router, &other, "POST", &second, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, job, _) = send(&program.router, &me, "POST", &second, Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let run = format!("/api/runs/{}", job["id"].as_str().unwrap());
+    let job = settled(&program, &me, &run).await;
+    assert_eq!(
+        (&job["kind"], &job["state"], &job["message"]),
+        (
+            &json!("second"),
+            &json!("done"),
+            &json!("Found a paper that backs l1.")
+        )
+    );
+    let found = json!({ "lines": [{ "line": "l1", "backs": ["c2"], "against": [] }], "left": [] });
+    assert_eq!(job["found"], found);
+
+    // Saved with its quote, and the line is as it was.
+    let (_, report, _) = send(&program.router, &me, "GET", &at, Value::Null).await;
+    assert_eq!(report["lines"][0]["claims"], json!(["c1"]));
+    assert_eq!(report["claims"][1]["quote"], QUOTE);
+
+    // The user adds it, and now the line has two.
+    let links = json!({ "claims": ["c1", "c2"], "rests_on": [] });
+    let path = format!("{at}/lines/l1/links");
+    let (status, _, _) = send(&program.router, &me, "PUT", &path, links).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, job, _) = send(&program.router, &me, "POST", &second, Value::Null).await;
+    let run = format!("/api/runs/{}", job["id"].as_str().unwrap());
+    let job = settled(&program, &me, &run).await;
+    assert_eq!(job["found"], json!({ "lines": [], "left": [] }));
+    let message = job["message"].as_str().unwrap();
+    assert!(message.contains("nothing was searched"), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_private_draft_never_reaches_the_ai() {
     let file = File::new("private");
     let program = open(&file.db(), Mood::Fine, Limits::default());
     let me = sign_up(&program, "me@example.com").await;
     let new = json!({ "kind": "draft", "title": "My thesis" });
     let (_, report, _) = send(&program.router, &me, "POST", "/api/reports", new).await;
-    let path = format!("/api/reports/{}/repairs", report["id"].as_str().unwrap());
-    let (status, reply, _) = send(&program.router, &me, "POST", &path, Value::Null).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(reply["error"].as_str().unwrap().contains("private draft"));
+    for what in ["repairs", "second"] {
+        let path = format!("/api/reports/{}/{what}", report["id"].as_str().unwrap());
+        let (status, reply, _) = send(&program.router, &me, "POST", &path, Value::Null).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(reply["error"].as_str().unwrap().contains("private draft"));
+    }
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(program.asked.lock().unwrap().is_empty());
 }

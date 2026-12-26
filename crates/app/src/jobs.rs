@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use agents::{
-    Error, Models, Run, State, Team, Tier, Transport, advance, find_proof, plan, publish_for,
+    Error, Models, Run, Second, SecondSearch, State, Team, Tier, Transport, advance, find_proof,
+    find_second, plan, publish_for,
 };
 use search::{Discovery, Fetch, Library, MANY, Researcher};
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
@@ -168,6 +169,26 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
                     so its lines can't be checked against the papers yet");
             }
             s.start_job(&user, JobKind::Check, &found.title, Some(&report))
+        };
+        let job = blocking(self.store.clone(), work).await?;
+        self.start(&job.id);
+        Ok(job)
+    }
+
+    /// Looks for a second paper for the lines that have only one.
+    pub async fn second(self: &Arc<Self>, user: User, report: String) -> server::Result<Job> {
+        let private_ai = self.private_ai;
+        let work = move |s: Store| {
+            let found = s.get(&report)?;
+            let no = |why: &str| Err(Problem::Invalid(why.to_string()).into());
+            if found.saved_run.is_some() {
+                return no("a saved run is a copy of the past, so nothing can be added to it");
+            }
+            if found.kind == Kind::Draft && !private_ai {
+                return no("a private draft can't go to the free AI we use now, \
+                    so the agents can't look for a second paper for it");
+            }
+            s.start_job(&user, JobKind::Second, &found.title, Some(&report))
         };
         let job = blocking(self.store.clone(), work).await?;
         self.start(&job.id);
@@ -371,6 +392,18 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             return Ok((JobState::Done, None));
         }
 
+        if let (JobKind::Second, Some(report)) = (job.kind, &job.report) {
+            let (models, search) = (&self.team.models, &self.team.search);
+            let found = find_second(models, search, &self.store, report, self.private_ai).await?;
+            let ids = serde_json::to_value(&found).map_err(|e| Error::Store(e.to_string()))?;
+            self.store.set_found(id, &ids).map_err(store)?;
+            let say = second_said(&found);
+            self.store
+                .finish_job(id, report, Some(&say))
+                .map_err(store)?;
+            return Ok((JobState::Done, None));
+        }
+
         let mut run = match self.runs.load(id)? {
             Some(run) => run,
             None => Run::new(id, &job.title, Vec::new()),
@@ -421,6 +454,35 @@ impl<T: Transport, H> Drop for Watch<'_, T, H> {
         let why = Some("Something went wrong on our side. Try again.");
         let _ = self.jobs.store.set_job(self.id, JobState::Failed, why);
         self.jobs.alerts.send("a job crashed", self.id);
+    }
+}
+
+/// What the search for a second paper found, in words.
+fn second_said(found: &SecondSearch) -> String {
+    let lines = |which: fn(&Second) -> bool| {
+        let ids = found.lines.iter().filter(|l| which(l));
+        ids.map(|l| l.line.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let mut say = Vec::new();
+    for (lines, what) in [
+        (lines(|l| !l.backs.is_empty()), "Found a paper that backs"),
+        (
+            lines(|l| !l.against.is_empty()),
+            "Found a paper that disagrees with",
+        ),
+        (
+            lines(|l| l.backs.is_empty() && l.against.is_empty()),
+            "Found nothing for",
+        ),
+        (found.left.join(", "), "Not searched, over the limit:"),
+    ] {
+        if !lines.is_empty() {
+            say.push(format!("{what} {lines}."));
+        }
+    }
+    match say.is_empty() {
+        true => "No line that is still up has only one paper, so nothing was searched.".into(),
+        false => say.join(" "),
     }
 }
 

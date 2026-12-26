@@ -2,6 +2,7 @@
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tekmerion_core::Problem;
 
 use crate::Result;
@@ -19,6 +20,8 @@ pub enum JobKind {
     Repair,
     /// Checks a saved draft against the papers it cites.
     Check,
+    /// Looks for a second paper for the lines that have only one.
+    Second,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,11 +45,13 @@ pub struct Job {
     pub message: Option<String>,
     /// The report it wrote, or the one it repairs.
     pub report: Option<String>,
+    /// The ids of what it found, if the report alone doesn't show it.
+    pub found: Option<Value>,
     pub tokens: i64,
     pub created_at: String,
 }
 
-const COLUMNS: &str = "id, kind, state, title, message, report_id, tokens, created_at";
+const COLUMNS: &str = "id, kind, state, title, message, report_id, found, tokens, created_at";
 
 fn job(r: &Row) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -56,8 +61,11 @@ fn job(r: &Row) -> rusqlite::Result<Job> {
         title: r.get(3)?,
         message: r.get(4)?,
         report: r.get(5)?,
-        tokens: r.get(6)?,
-        created_at: r.get(7)?,
+        found: r
+            .get::<_, Option<String>>(6)?
+            .and_then(|ids| serde_json::from_str(&ids).ok()),
+        tokens: r.get(7)?,
+        created_at: r.get(8)?,
     })
 }
 
@@ -88,6 +96,7 @@ impl Store {
                 title: title.to_string(),
                 message: None,
                 report: report.map(str::to_string),
+                found: None,
                 tokens: 0,
                 created_at: now(tx)?,
             };
@@ -178,6 +187,14 @@ impl Store {
         self.write(|tx| {
             tx.execute("UPDATE jobs SET report_id = ?2 WHERE id = ?1", [id, report])?;
             set_state(tx, id, JobState::Done, message)
+        })
+    }
+
+    pub fn set_found(&self, id: &str, found: &Value) -> Result<()> {
+        self.write(|tx| {
+            let sql = "UPDATE jobs SET found = ?2 WHERE id = ?1";
+            tx.execute(sql, params![id, found.to_string()])?;
+            Ok(())
         })
     }
 

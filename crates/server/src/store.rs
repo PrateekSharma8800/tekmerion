@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 8] = [
+const STEPS: [&str; 9] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -26,6 +26,7 @@ const STEPS: [&str; 8] = [
     include_str!("news.sql"),
     include_str!("resets.sql"),
     include_str!("space.sql"),
+    "ALTER TABLE jobs ADD COLUMN found TEXT;",
 ];
 
 #[derive(Debug)]

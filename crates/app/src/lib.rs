@@ -49,6 +49,7 @@ where
         .route("/api/runs/{run}/search-again", post(search_again::<T, H>))
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
+        .route("/api/reports/{report}/second", post(second::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
         .route("/api/drafts/text", post(save_text::<T, H>))
         .with_state(jobs)
@@ -129,6 +130,18 @@ where
     H: Fetch + 'static,
 {
     started(jobs.check_draft(me, report).await?)
+}
+
+async fn second<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    Path(report): Path<String>,
+) -> Started
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    started(jobs.second(me, report).await?)
 }
 
 async fn save_draft<T, H>(
