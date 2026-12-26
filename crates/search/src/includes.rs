@@ -53,7 +53,11 @@ pub fn is_review(title: &str) -> bool {
         )
         .unwrap()
     });
-    REVIEW_RE.is_match(&normalize_hyphens(title))
+    // In a draft the title is the whole reference, with the name of the journal.
+    static JOURNAL_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bReview of \p{Lu}[^.,;]*,\s*\d").unwrap());
+    let title = normalize_hyphens(title);
+    REVIEW_RE.is_match(&JOURNAL_RE.replace_all(&title, ""))
 }
 
 fn norm_title(s: &str) -> String {

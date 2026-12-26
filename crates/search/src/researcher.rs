@@ -9,6 +9,7 @@ use tekmerion_core::Notice;
 use crate::discovery::Discovery;
 use crate::extract::extract;
 use crate::http::Fetch;
+use crate::includes::{IncludesCheck, ReportPaper, find_includes};
 use crate::paper::Paper;
 use crate::retraction::{Crossref, Status, Why};
 use crate::text;
@@ -52,6 +53,11 @@ impl<H: Fetch, T: Transport> Researcher<H, T> {
     pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {
         let found = self.crossref.check_many(&self.http, dois).await;
         found.into_iter().map(notice).collect()
+    }
+
+    /// Which of these papers may already count another one of them.
+    pub async fn includes(&self, papers: &[ReportPaper]) -> IncludesCheck {
+        find_includes(&self.http, &self.crossref, papers).await
     }
 
     /// What Crossref said about a source. `Source` only holds "retracted or not",

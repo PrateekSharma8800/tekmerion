@@ -49,6 +49,10 @@ impl Fetch for Crossref {
         let (_, says) = found.ok_or("no network")?;
         let message = match *says {
             "clear" => json!({}),
+            "a review of 10.1000/good" => json!({
+                "title": ["Tutors: a meta-analysis"],
+                "reference": [{ "DOI": "10.1000/good" }, { "unstructured": "A book" }],
+            }),
             kind => json!({ "updated-by": [{ "type": kind }] }),
         };
         Ok(Page {
@@ -523,4 +527,54 @@ async fn a_forgotten_password_gets_a_link_and_a_stranger_gets_the_same_answer() 
     let body = json!({ "key": key, "new_password": "another password" }).to_string();
     let (status, _) = send(&without_mail, "POST", "/api/account/reset", "", &body).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_review_that_may_count_another_paper_is_suggested() {
+    let (store, _, router, web) = program();
+    web.set("10.1000/review", "a review of 10.1000/good");
+    web.set("10.1000/good", "clear");
+    web.set("10.1000/journal", "clear");
+    let user = store.sign_up("a@test.in", "a long password").unwrap();
+    let session = store.start_session(&user).unwrap();
+    let cookie = format!("tekmerion_session={session}");
+    let text = "It helps [1, 2, 3].\n\nReferences\n[1] Rao. Tutors: a meta-analysis. 10.1000/review\n\
+        [2] Kestin. One class. 10.1000/good\n\
+        [3] Sen. Reading. Review of Educational Research, 88(2). 10.1000/journal";
+    let body = json!({ "title": "T", "text": text }).to_string();
+    let (status, reply) = send(&router, "POST", "/api/drafts/text", &cookie, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let id = serde_json::from_str::<Value>(&reply).unwrap()["id"].clone();
+    let at = format!("/api/reports/{}", id.as_str().unwrap());
+    let path = format!("{at}/included");
+
+    let (status, _) = send(&router, "GET", &path, "", "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let other = store.sign_up("b@test.in", "a long password").unwrap();
+    let other = format!("tekmerion_session={}", store.start_session(&other).unwrap());
+    let (status, _) = send(&router, "GET", &path, &other, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let ask = || async {
+        let (status, reply) = send(&router, "GET", &path, &cookie, "").await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        serde_json::from_str::<Value>(&reply).unwrap()
+    };
+    let found = ask().await;
+    assert_eq!(
+        found["suggestions"],
+        json!([{ "source": "s1", "includes": "s2" }])
+    );
+    // The paper in a journal with "Review" in its name is not one.
+    assert_eq!(
+        found["unchecked"],
+        json!([{ "source": "s1", "why": "1 of its 2 references have no DOI" }])
+    );
+
+    // Once the user has said yes it is not asked again.
+    let yes = json!({ "includes": ["s2"] }).to_string();
+    let includes = format!("{at}/sources/s1/includes");
+    let (status, _) = send(&router, "PUT", &includes, &cookie, &yes).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ask().await["suggestions"], json!([]));
 }
