@@ -1,0 +1,765 @@
+//! Splits a pasted draft into lines, citations and references, and matches
+//! each citation to its reference and DOI without guessing.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+const C: char = '\u{e000}';
+const INSIDE_MARK: char = '\u{0001}';
+const SUPER: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftRef {
+    pub n: usize,
+    pub text: String,
+    pub dois: Vec<String>,
+    pub clash: bool,
+    pub unchecked_reason: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftLine {
+    pub text: String,
+    pub cites: Vec<usize>,
+    pub unchecked: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub refs: Vec<DraftRef>,
+    pub lines: Vec<DraftLine>,
+}
+
+/// Strips invisible characters and normalizes hyphens, spaces and line breaks.
+fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+            }
+            '\u{2028}' | '\u{2029}' => out.push('\n'),
+            '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{00ad}' => {}
+            '\u{f0b7}' => out.push('•'),
+            '\u{e000}'..='\u{f8ff}' => {}
+            '\u{2010}' | '\u{2011}' | '\u{2212}' => out.push('-'),
+            '\u{00a0}' | '\u{2007}' | '\u{202f}' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn ascii_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if ('०'..='९').contains(&c) {
+                char::from_u32(('0' as u32) + (c as u32 - 0x966)).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+pub fn find_dois(text: &str) -> Vec<String> {
+    static DOI_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"10\.\d{4,9}/[^\s"<>`*|।—“”]+"#).unwrap());
+    static URL_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:/(?:full|fulltext|abstract|e?pdf|html|meta))+$|\.pdf$").unwrap()
+    });
+
+    let t = clean(text)
+        .replace("%2F", "/")
+        .replace("%2f", "/")
+        .replace("%28", "(")
+        .replace("%29", ")");
+    let mut out = Vec::new();
+    for m in DOI_RE.find_iter(&t) {
+        let mut doi = m.as_str().to_string();
+        let prev_slash = m.start() > 0 && t.as_bytes()[m.start() - 1] == b'/';
+        if prev_slash {
+            if let Some(pos) = doi.find(['?', '#']) {
+                doi.truncate(pos);
+            }
+            doi = URL_TAIL_RE.replace(&doi, "").into_owned();
+        }
+        doi = doi
+            .trim_end_matches(['.', ',', ';', ':', '\'', '’', '_'])
+            .to_string();
+        for (open, close) in [('(', ')'), ('[', ']')] {
+            while doi.ends_with(close)
+                && doi.chars().filter(|&c| c == close).count()
+                    > doi.chars().filter(|&c| c == open).count()
+            {
+                doi.pop();
+                doi = doi.trim_end_matches(['.', ',', ';', ':', '_']).to_string();
+            }
+        }
+        let doi = doi.to_lowercase();
+        if !out.contains(&doi) {
+            out.push(doi);
+            if out.len() == 3 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Matches `[1] `, `(1) `, `1. ` or `1) ` at the start of a row.
+fn match_ref_prefix(row: &str) -> Option<(usize, usize, usize)> {
+    static REF_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:[-•*]\s+)?[*_`]*((?:\[([\d०-९]{1,3})\]|\(([\d०-९]{1,3})\)|([\d०-९]{1,3})([.)]))[*_`]*)")
+            .unwrap()
+    });
+    let caps = REF_RE.captures(row)?;
+    let full = caps.get(0)?;
+    let mut end = full.end();
+    let (kind, num_str) = if let Some(m) = caps.get(2) {
+        (1, m.as_str())
+    } else if let Some(m) = caps.get(3) {
+        (2, m.as_str())
+    } else {
+        let m = caps.get(4)?;
+        let after = &row[end..];
+        let ok = after.is_empty()
+            || after.starts_with(|c: char| {
+                c.is_whitespace() || matches!(c, '*' | '_' | '`') || c.is_uppercase()
+            });
+        if !ok {
+            return None;
+        }
+        (3, m.as_str())
+    };
+    while let Some(ch) = row[end..].chars().next() {
+        if ch.is_whitespace() {
+            end += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let n: usize = ascii_digits(num_str).parse().ok()?;
+    Some((kind, n, end))
+}
+
+fn is_heading(row: &str) -> bool {
+    static HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[^\p{L}\d]*(?:(?:\d{1,2}|[ivx]+)[.)]?\s+)?(?:references(?: and notes| cited)?|bibliography|works cited|literature cited|reference list|sources|संदर्भ(?: सूची)?|सन्दर्भ(?: सूची)?)[^\p{L}]*$").unwrap()
+    });
+    HEADING_RE.is_match(row)
+}
+
+fn is_after_refs(row: &str) -> bool {
+    static AFTER_REFS_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[\s#*_]*(?:(?:foot|end)?notes|acknowledge?ments?|funding|figures|tables|परिशिष्ट|appendi(?:x|ces)(?:\s+[A-Z\d])?(?:\s*[:.–-].*)?)[\s*_:]*$").unwrap()
+    });
+    AFTER_REFS_RE.is_match(row)
+}
+
+fn split_inline_refs(row: &str) -> Vec<String> {
+    static INLINE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\S)\s+(\[\d{1,3}\]\s*\p{L})").unwrap());
+    let marked = INLINE_RE.replace_all(row, |caps: &regex::Captures| {
+        format!("{}\n{}{}", &caps[1], INSIDE_MARK, &caps[2])
+    });
+    marked.split('\n').map(str::to_string).collect()
+}
+
+pub fn parse_refs(text: &str) -> Vec<DraftRef> {
+    static NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^["“‘'*_]*\p{L}"#).unwrap());
+    static URL_START_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^\W*(?:https?:|doi\b|www\.)").unwrap());
+    static BROKEN_DOI_END_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"10\.\d{4,9}/\S*[-/_]$").unwrap());
+    static CONT_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w(]").unwrap());
+
+    struct Entry {
+        n: usize,
+        text: String,
+        clash: bool,
+    }
+
+    let cleaned = clean(text);
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut index: HashMap<usize, usize> = HashMap::new();
+    let mut cur: Option<usize> = None;
+    let mut discard = false;
+    let mut last = 0usize;
+    let mut kind = 0usize;
+
+    for raw_row in cleaned.split('\n').flat_map(split_inline_refs) {
+        let inside = raw_row.starts_with(INSIDE_MARK);
+        let row = if inside {
+            &raw_row[INSIDE_MARK.len_utf8()..]
+        } else {
+            &raw_row
+        };
+        if row.trim().is_empty() {
+            continue;
+        }
+        if (cur.is_some() || discard) && is_after_refs(row) {
+            break;
+        }
+        let parsed = match_ref_prefix(row);
+        let (k, n, rest) = match parsed {
+            Some((k, n, end)) => (k, n, &row[end..]),
+            None => (0, 0, ""),
+        };
+        let name = NAME_RE.is_match(rest) && !URL_START_RE.is_match(rest);
+        let starts = n > 0
+            && ((cur.is_none() && !discard)
+                || if inside {
+                    kind == 1 && n == last + 1
+                } else if n == last + 1 {
+                    if k == kind {
+                        !rest.starts_with([',', ';', ':', ')', '–', '-'])
+                    } else {
+                        name
+                    }
+                } else {
+                    k == kind && (k == 1 || name)
+                });
+        if starts {
+            if kind == 0 {
+                kind = k;
+            }
+            last = n;
+            if let Some(&idx) = index.get(&n) {
+                entries[idx].clash = true;
+                cur = None;
+                discard = true;
+            } else {
+                let idx = entries.len();
+                entries.push(Entry {
+                    n,
+                    text: rest.trim().to_string(),
+                    clash: false,
+                });
+                index.insert(n, idx);
+                cur = Some(idx);
+                discard = false;
+            }
+        } else if let Some(idx) = cur {
+            let more = row.trim();
+            let cut =
+                BROKEN_DOI_END_RE.is_match(&entries[idx].text) && CONT_START_RE.is_match(more);
+            if !entries[idx].text.is_empty() && !cut {
+                entries[idx].text.push(' ');
+            }
+            entries[idx].text.push_str(more);
+            entries[idx].text = entries[idx].text.trim().to_string();
+        }
+    }
+
+    entries
+        .into_iter()
+        .map(|e| {
+            let dois = if e.clash {
+                Vec::new()
+            } else {
+                find_dois(&e.text)
+            };
+            let unchecked_reason = if e.clash {
+                Some("two references have this number")
+            } else if dois.is_empty() {
+                Some("no DOI found")
+            } else {
+                None
+            };
+            DraftRef {
+                n: e.n,
+                text: e.text,
+                dois,
+                clash: e.clash,
+                unchecked_reason,
+            }
+        })
+        .collect()
+}
+
+pub fn split_draft(text: &str) -> (String, String) {
+    let cleaned = clean(text);
+    let rows: Vec<&str> = cleaned.split('\n').collect();
+    let from = |i: usize| rows[i..].join("\n");
+    let cut = |i: usize, skip: usize| (rows[..i].join("\n"), from(i + skip));
+
+    let heads: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| is_heading(r))
+        .map(|(i, _)| i)
+        .rev()
+        .collect();
+    if !heads.is_empty() {
+        let pick = heads
+            .iter()
+            .copied()
+            .find(|&i| {
+                rows[i + 1..]
+                    .iter()
+                    .find(|r| !r.trim().is_empty())
+                    .is_some_and(|r| match_ref_prefix(r).is_some())
+            })
+            .or_else(|| {
+                heads
+                    .iter()
+                    .copied()
+                    .find(|&i| !find_dois(&from(i + 1)).is_empty())
+            })
+            .unwrap_or(heads[0]);
+        return cut(pick, 1);
+    }
+
+    let mut ones: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match_ref_prefix(r).filter(|(_, n, _)| *n == 1).map(|_| i))
+        .collect();
+    if ones.len() > 20 {
+        ones = ones.split_off(ones.len() - 20);
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for i in ones {
+        let list: Vec<DraftRef> = parse_refs(&from(i))
+            .into_iter()
+            .filter(|r| !r.clash)
+            .collect();
+        if list.iter().any(|r| !r.dois.is_empty())
+            && best.is_none_or(|(_, size)| list.len() >= size)
+        {
+            best = Some((i, list.len()));
+        }
+    }
+    match best {
+        Some((i, _)) => cut(i, 0),
+        None => (rows.join("\n"), String::new()),
+    }
+}
+
+fn add_range(nums: &mut Vec<usize>, a: usize, b: usize) {
+    if b > a && b - a <= 50 {
+        for n in a..=b {
+            if !nums.contains(&n) {
+                nums.push(n);
+            }
+        }
+    } else {
+        for n in [a, b] {
+            if !nums.contains(&n) {
+                nums.push(n);
+            }
+        }
+    }
+}
+
+fn read_group(inside: &str) -> Option<Vec<usize>> {
+    static SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[,;&]|\band\b").unwrap());
+    static PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:see(?: also)?|e\.g\.|cf\.?|refs?\.?)(?:\s+|$)").unwrap()
+    });
+    static NUM_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(\d{1,3})(?:\s*(?:-{1,3}|–|—)\s*(\d{1,3}))?(?:(?:\s*:\s*|\s+pp?\.?\s*)[\w–-]+)?$",
+        )
+        .unwrap()
+    });
+    static LOCATOR_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:pp?\.?|pages?|sec\.?|section|ch\.?|chap\.?|chapter|figs?\.?|tables?|eqs?\.?|§)\s*[\w.–-]+$").unwrap()
+    });
+
+    let normalized = ascii_digits(inside).replace(['*', '_', '`'], "");
+    let mut nums = Vec::new();
+    for part in SPLIT_RE.split(&normalized) {
+        let p = PREFIX_RE.replace(part.trim(), "");
+        if let Some(caps) = NUM_RE.captures(&p) {
+            let a: usize = caps[1].parse().ok()?;
+            if a == 0 {
+                return None;
+            }
+            let b: usize = caps
+                .get(2)
+                .and_then(|m| m.as_str().parse().ok())
+                .unwrap_or(a);
+            add_range(&mut nums, a, b);
+        } else if !p.is_empty() && !(!nums.is_empty() && LOCATOR_RE.is_match(&p)) {
+            return None;
+        }
+    }
+    if nums.is_empty() { None } else { Some(nums) }
+}
+
+#[derive(Clone)]
+struct CiteHit {
+    at: usize,
+    raw: String,
+    nums: Vec<usize>,
+    point: bool,
+}
+
+fn slice_before(s: &str, byte_idx: usize, max_chars: usize) -> &str {
+    let mut count = 0;
+    let mut start = byte_idx;
+    for (idx, _) in s[..byte_idx].char_indices().rev() {
+        start = idx;
+        count += 1;
+        if count >= max_chars {
+            break;
+        }
+    }
+    &s[start..byte_idx]
+}
+
+fn find_cites(body: &str, known: &HashSet<usize>) -> Vec<CiteHit> {
+    static SQUARE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[([^\[\]]{1,80})\]").unwrap());
+    static ROUND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(([^()]{1,80})\)").unwrap());
+    static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:equations?|eqs?\.?|figs?\.?|figures?|tables?|step|phase|panel)\s*(?:\(\d+\)\s*(?:[-–,]|and|to|or)?\s*)*$").unwrap()
+    });
+    static PREV_CLOSE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\)\s*(?:[,;&]|and|or)?\s*$").unwrap());
+    static POINT_BEFORE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:[:;,]|\b(?:and|or))\s*$").unwrap());
+    static LINE_START_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\n)\s*$").unwrap());
+    static AFTER_LETTER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+\p{L}").unwrap());
+    static RAISED_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(\p{L}[\p{L}\p{M}]{2,}|[.,;:)”"’])([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[,⁻–-][⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)"#)
+            .unwrap()
+    });
+    static RANGE_ALL_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:-{1,3}|–|—|to)\s*$").unwrap());
+    static RANGE_ROUND_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:-{1,3}|–|—)$").unwrap());
+
+    let square: Vec<CiteHit> = SQUARE_RE
+        .captures_iter(body)
+        .filter_map(|caps| {
+            let m = caps.get(0)?;
+            let nums = read_group(caps.get(1)?.as_str())?;
+            Some(CiteHit {
+                at: m.start(),
+                raw: m.as_str().to_string(),
+                nums,
+                point: false,
+            })
+        })
+        .collect();
+
+    let row_has_point = |n: usize| -> bool {
+        if n == 0 {
+            return false;
+        }
+        let pat = format!(r"(?m)^\s*\({n}\)\s+\p{{L}}");
+        Regex::new(&pat).is_ok_and(|re| re.is_match(body))
+    };
+
+    let mut round: Vec<CiteHit> = ROUND_RE
+        .captures_iter(body)
+        .filter_map(|caps| {
+            let m = caps.get(0)?;
+            let before = slice_before(body, m.start(), 60);
+            if LABEL_RE.is_match(before) {
+                return None;
+            }
+            let nums = read_group(caps.get(1)?.as_str())?;
+            let after = &body[m.end()..];
+            let point = nums.len() == 1
+                && !PREV_CLOSE_RE.is_match(before)
+                && (POINT_BEFORE_RE.is_match(before)
+                    || (LINE_START_RE.is_match(before)
+                        && AFTER_LETTER_RE.is_match(after)
+                        && (row_has_point(nums[0] - 1) || row_has_point(nums[0] + 1))));
+            Some(CiteHit {
+                at: m.start(),
+                raw: m.as_str().to_string(),
+                nums,
+                point,
+            })
+        })
+        .collect();
+
+    let mut filtered_round = Vec::with_capacity(round.len());
+    for i in 0..round.len() {
+        let next_is_point = round
+            .get(i + 1)
+            .is_some_and(|nxt| nxt.point && nxt.nums[0] == round[i].nums[0] + 1);
+        if !round[i].point && !next_is_point {
+            filtered_round.push(round[i].clone());
+        }
+    }
+    round = filtered_round;
+
+    let raised: Vec<CiteHit> = RAISED_RE
+        .captures_iter(body)
+        .filter_map(|caps| {
+            let m1 = caps.get(1)?;
+            let m2 = caps.get(2)?;
+            let mapped: String = m2
+                .as_str()
+                .chars()
+                .map(|c| {
+                    if c == '⁻' {
+                        '-'
+                    } else if let Some(idx) = SUPER.chars().position(|s| s == c) {
+                        char::from_digit(idx as u32, 10).unwrap_or(c)
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let nums = read_group(&mapped)?;
+            Some(CiteHit {
+                at: m1.end(),
+                raw: m2.as_str().to_string(),
+                nums,
+                point: false,
+            })
+        })
+        .collect();
+
+    let styles = [square, round, raised];
+    let pick_idx = styles
+        .iter()
+        .position(|s| s.iter().any(|h| h.nums.iter().any(|n| known.contains(n))))
+        .or_else(|| styles.iter().position(|s| !s.is_empty()));
+    let Some(idx) = pick_idx else {
+        return Vec::new();
+    };
+    let is_round = idx == 1;
+    let mut list = styles.into_iter().nth(idx).unwrap();
+    let range_re = if is_round {
+        &*RANGE_ROUND_RE
+    } else {
+        &*RANGE_ALL_RE
+    };
+    for i in 1..list.len() {
+        let prev_end = list[i - 1].at + list[i - 1].raw.len();
+        let between = &body[prev_end..list[i].at];
+        if range_re.is_match(between) {
+            let a = *list[i - 1].nums.last().unwrap();
+            let b = list[i].nums[0];
+            add_range(&mut list[i].nums, a, b);
+        }
+    }
+    list
+}
+
+fn is_lower_word(s: &str) -> bool {
+    static OPEN_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^["“‘'«(\[*_#`\s]+"#).unwrap());
+    static NAME_PARTICLE_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:de|del|della|di|da|dos|la|le|van|von|der|den|ter|ten|el|al|bin|ibn)[\s'’-]+)+\p{Lu}").unwrap()
+    });
+    let t = OPEN_RE.replace(s, "");
+    let mut chars = t.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_lowercase() {
+        return false;
+    }
+    let rest_after_lower = chars
+        .as_str()
+        .trim_start_matches(|c: char| c.is_lowercase());
+    if rest_after_lower
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic())
+    {
+        return false;
+    }
+    !NAME_PARTICLE_RE.is_match(&t)
+}
+
+fn blocks(marked: &str) -> Vec<String> {
+    static PARA_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n").unwrap());
+    static BULLET_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:[-•*]|[\d०-९]{1,2}[.)])\s+").unwrap());
+    static OPEN_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^["“‘'«(\[*_#`\s]+"#).unwrap());
+    static HANGS_TEXT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\ue000[\s*_]*\p{L}").unwrap());
+    static END_PUNCT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[.!?।॥]["”’'»)*_`]*\s*$"#).unwrap());
+    static UNCASED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Lo}").unwrap());
+    static CITED_END_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\ue000["”’'»)*_`.]*\s*$"#).unwrap());
+    static UNFINISHED_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:[,(–-]|\b(?:and|or|of|the|in|by|with|an?|to|for|on|that|from|as|at|is|are|but|than|between|et al\.))\s*$").unwrap()
+    });
+    static WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+
+    let mut out = Vec::new();
+    for para in PARA_SPLIT_RE.split(marked) {
+        let rows: Vec<&str> = para.split('\n').filter(|r| !r.trim().is_empty()).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let wrapped = rows[1..].iter().any(|r| is_lower_word(r));
+        let mut now = String::new();
+        for (i, &row) in rows.iter().enumerate() {
+            let prev = if i > 0 { rows[i - 1] } else { "" };
+            let bullet = BULLET_RE.is_match(row);
+            let start = OPEN_RE.replace(row, "");
+            let first_start = OPEN_RE.replace(rows[0], "");
+            let hangs = start.starts_with(C)
+                && (!HANGS_TEXT_RE.is_match(&start)
+                    || (END_PUNCT_RE.is_match(prev) && !first_start.starts_with(C)));
+            let uncased = UNCASED_RE.is_match(&start);
+            let cited = CITED_END_RE.is_match(prev);
+            let apart = i > 0
+                && (bullet
+                    || (!hangs
+                        && !is_lower_word(row)
+                        && (cited || (!wrapped && !uncased && !UNFINISHED_RE.is_match(prev)))));
+            if apart {
+                out.push(now);
+                now = String::new();
+            }
+            if !now.is_empty() {
+                now.push(' ');
+            }
+            let body_row = if bullet {
+                BULLET_RE.replace(row, "")
+            } else {
+                std::borrow::Cow::Borrowed(row)
+            };
+            now.push_str(body_row.trim());
+        }
+        if !now.trim().is_empty() {
+            out.push(now);
+        }
+    }
+    out.into_iter()
+        .map(|b| WS_RE.replace_all(b.trim(), " ").into_owned())
+        .filter(|b| !b.is_empty())
+        .collect()
+}
+
+fn cut_block(s: &str) -> Vec<String> {
+    static SENT_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"([.!?।॥]+)(["”’'»)\]*_`⁰¹²³⁴⁵⁶⁷⁸⁹]*)((?:[\s*_]*\ue000[\s*_,;&–-]*)+[.।]?["”’'»*_`]*)?\s*"#).unwrap()
+    });
+    static SHORT_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[\s(])(?:[Ee]t al|[Ee]\.g|[Ii]\.e|[Cc]f|vs|[Ff]igs?|[Ee]qs?|[Aa]pprox|[DM]r|Mrs|Ms|Prof|No|[Vv]ol|pp?|St|Jr|ca|[Rr]esp|[Cc]h|[Ss]ec|[Ee]ds?)$").unwrap()
+    });
+    static CITED_LAST_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\ue000["”’'»)*_`\s]*$"#).unwrap());
+    static INITIAL_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|[\s.(])\p{Lu}$").unwrap());
+    static LOOSE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[*_]*\s").unwrap());
+    static NEXT_LETTER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}").unwrap());
+    static KEEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\d\ue000]").unwrap());
+
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for caps in SENT_RE.captures_iter(s) {
+        let m0 = caps.get(0).unwrap();
+        let m1 = caps.get(1).unwrap();
+        let m2 = caps.get(2).unwrap();
+        let cites = caps.get(3).map_or("", |m| m.as_str());
+        let before = &s[start..m0.start()];
+        let end = m0.end();
+        let next = &s[end..];
+        if next.is_empty() || before.trim().is_empty() || SHORT_RE.is_match(before) {
+            continue;
+        }
+        let cited_last = CITED_LAST_RE.is_match(before);
+        if INITIAL_RE.is_match(before) && !before.contains(C) {
+            continue;
+        }
+        let mut at = end;
+        if !cites.is_empty() {
+            if LOOSE_RE.is_match(cites) && (is_lower_word(next) || cited_last) {
+                at = m2.end();
+            } else if is_lower_word(next) {
+                continue;
+            }
+        } else if !m1.as_str().contains(['।', '॥']) {
+            if !m0.as_str().ends_with(char::is_whitespace)
+                && !(cited_last && NEXT_LETTER_RE.is_match(next))
+            {
+                continue;
+            }
+            if !cited_last && is_lower_word(next) {
+                continue;
+            }
+        }
+        out.push(s[start..at].trim().to_string());
+        start = at;
+    }
+    out.push(s[start..].trim().to_string());
+    out.into_iter().filter(|x| KEEP_RE.is_match(x)).collect()
+}
+
+pub fn read_lines(body: &str, known: &HashSet<usize>) -> Vec<DraftLine> {
+    static WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+    let body = clean(body);
+    let hits = find_cites(&body, known);
+    let mut marked = String::with_capacity(body.len());
+    let mut at = 0;
+    for h in &hits {
+        marked.push_str(&body[at..h.at]);
+        marked.push(C);
+        at = h.at + h.raw.len();
+    }
+    marked.push_str(&body[at..]);
+
+    let mut used = 0usize;
+    blocks(&marked)
+        .into_iter()
+        .flat_map(|b| cut_block(&b))
+        .map(|piece| {
+            let mut cites = Vec::new();
+            let mut text = String::with_capacity(piece.len());
+            for ch in piece.chars() {
+                if ch == C {
+                    let h = &hits[used];
+                    used += 1;
+                    for &n in &h.nums {
+                        if !cites.contains(&n) {
+                            cites.push(n);
+                        }
+                    }
+                    text.push_str(&WS_RE.replace_all(&h.raw, " "));
+                } else {
+                    text.push(ch);
+                }
+            }
+            cites.sort_unstable();
+            DraftLine {
+                text,
+                cites,
+                unchecked: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+pub fn parse_draft(text: &str) -> Draft {
+    let (body, refs_text) = split_draft(text);
+    let refs = parse_refs(&refs_text);
+    let known: HashSet<usize> = refs.iter().map(|r| r.n).collect();
+    let checked: HashSet<usize> = refs
+        .iter()
+        .filter(|r| !r.clash && !r.dois.is_empty())
+        .map(|r| r.n)
+        .collect();
+    let mut lines = read_lines(&body, &known);
+    for line in &mut lines {
+        line.unchecked = line
+            .cites
+            .iter()
+            .copied()
+            .filter(|n| !checked.contains(n))
+            .collect();
+    }
+    Draft { refs, lines }
+}
