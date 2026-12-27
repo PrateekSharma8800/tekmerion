@@ -210,6 +210,30 @@ async fn a_paper_listed_twice_is_one_source() {
 }
 
 #[tokio::test]
+async fn a_blank_doi_does_not_make_two_papers_one() {
+    let lines = [line("Tests help memory.", &[0, 1])];
+    let mut references = [
+        reference("A", Some("tests_help_memory")),
+        reference("B", Some("memory_is_helped")),
+    ];
+    for r in &mut references {
+        r.doi = Some(" ".into());
+    }
+    let supported = json!({ "verdict": "supported" });
+    let replies = vec![
+        quoted(0, "tests_help_memory"),
+        quoted(0, "memory_is_helped"),
+        json!({ "answers": [
+            { "n": 0, "answer": supported },
+            { "n": 1, "answer": supported },
+        ] }),
+    ];
+    let (record, out) = check(replies, &lines, &references).await;
+    let report = record.get(&out.unwrap()).unwrap();
+    assert_eq!(report.sources.len(), 2);
+}
+
+#[tokio::test]
 async fn only_an_empty_quote_says_the_paper_does_not_have_it() {
     let lines = [line("Tests help memory.", &[0])];
     let references = [reference("A", Some("sleep_matters"))];
