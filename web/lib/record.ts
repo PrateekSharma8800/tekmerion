@@ -1,5 +1,5 @@
 // A saved report as a tower. What stands and what falls is the backend's answer, never worked out here.
-import { call, type Claim, type Job, type Line, type Source, type State } from "./check.ts";
+import { call, type Claim, type Job, type Line, type Notice, type Source, type State } from "./check.ts";
 import { shortName, type Paper, type Tower } from "./tower.ts";
 
 export type RecordSource = Source & { authors: string[]; year: number | null; includes: string[]; crossed_out: boolean };
@@ -95,3 +95,11 @@ export type Included = { suggestions: { source: string; includes: string }[]; un
 export const readIncluded = (id: string) => call<Included>(`${path(id)}/included`);
 export const setIncludes = (id: string, source: string, includes: string[]) =>
   call<unknown>(`${path(id)}/sources/${encodeURIComponent(source)}/includes`, send("PUT", { includes }));
+
+// A reference without a DOI can't be checked for a retraction. Crossref is asked for the paper,
+// and the user says if it is the same one (crates/app/README.md).
+export type Match = { doi: string; title: string; authors: string[]; year: number | null; journal: string | null; notice: Notice };
+export const findPaper = (id: string, source: string) =>
+  call<{ found: Match[]; why: string | null }>(`${path(id)}/sources/${encodeURIComponent(source)}/lookup`);
+export const setDoi = (id: string, source: string, doi: string) =>
+  call<unknown>(`${path(id)}/sources/${encodeURIComponent(source)}/doi`, send("PUT", { doi }));

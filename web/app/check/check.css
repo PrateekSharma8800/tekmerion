@@ -23,7 +23,10 @@
 .sx.check h2 { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
 .check-result li { overflow-wrap: anywhere; }
 .check-result li[data-bad="true"] { border-color: var(--s-bad); }
-.check-result summary { display: grid; gap: 4px; min-height: 44px; cursor: pointer; }
+.check-result summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; }
+.check-result summary::-webkit-details-marker { display: none; }
+.check-result summary::before { content: "▸"; color: var(--s-on); transition: transform 0.2s; }
+.check-result details[open] > summary::before { transform: rotate(90deg); }
 .check-source { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); }
 .check-source small[data-notice="retracted"], .check-source small[data-notice="concern"] { color: var(--s-bad); }
 .check-source blockquote { margin: 0; color: var(--s-soft); }
@@ -52,3 +55,5 @@
 .check-preview { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; }
 .sx.check .check-pick input { flex: none; }
 .sx.check .check-card .check-go { margin-top: 8px; }
+.sx.check .check-flag { color: var(--s-bad); font-weight: 600; }
+.sx.check .check-flag[data-off="true"] { color: var(--s-soft); font-weight: 400; }

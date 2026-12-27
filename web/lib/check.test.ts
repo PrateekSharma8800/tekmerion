@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deleteReport, getChanges, looking, needsAttention, summarize, type Report, type Standing } from "./check.ts";
+import { deleteReport, getChanges, linkOf, looking, summarize, type Report, type Standing } from "./check.ts";
 
 const report: Report = {
   id: "r", title: "t",
@@ -54,6 +54,15 @@ test("a 204 and a null answer both count as answers, and a page of HTML doesn't"
   globalThis.fetch = real;
 });
 
-test("a line that was only not checked does not need attention", () => {
-  assert.equal(needsAttention({ stands: 1, not_checked: 5, falls: 1, check_again: 2, no_source: 3, dropped: 4 }), 6);
+
+test("a retracted paper the user crossed out no longer asks for attention", () => {
+  const crossed = { ...report, sources: [{ ...report.sources[0], crossed_out: true }, report.sources[1]] };
+  assert.deepEqual(summarize(crossed, standing).attention.map((r) => r.number), [3]);
+});
+
+test("a paper with only a DOI still has a link", () => {
+  assert.equal(linkOf(report.sources[0]), "https://doi.org/10.1/a");
+  assert.equal(linkOf({ ...report.sources[0], doi: "10.1/a#b" }), "https://doi.org/10.1/a%23b");
+  assert.equal(linkOf({ ...report.sources[0], url: "https://x.test" }), "https://x.test");
+  assert.equal(linkOf({ ...report.sources[0], doi: null }), null);
 });

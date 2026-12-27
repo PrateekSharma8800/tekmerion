@@ -1,6 +1,6 @@
 // The start screen's calls to the backend (crates/app/README.md), and what to show first.
 export type Notice = "not_checked" | "not_found" | "none_found" | "corrected" | "concern" | "retracted";
-export type Source = { id: string; title: string; doi: string | null; url: string | null; notice: Notice };
+export type Source = { id: string; title: string; doi: string | null; url: string | null; notice: Notice; crossed_out?: boolean };
 export type Claim = { id: string; source_id: string; quote: string };
 export type Line = { id: string; text: string; claims: string[]; dropped?: boolean };
 export type Report = { id: string; title: string; sources: Source[]; claims: Claim[]; lines: Line[] };
@@ -58,7 +58,8 @@ export function summarize(report: Report, standing: Standing[]) {
     const ids = new Set(line.claims.map((c) => report.claims.find((x) => x.id === c)?.source_id));
     const sources = report.sources.filter((s) => ids.has(s.id));
     const state: State = states.get(line.id) ?? "not_checked";
-    const flagged = sources.some((s) => s.notice === "retracted" || s.notice === "concern");
+    // The backend's rule (need_attention in crates/core): a paper the user crossed out was looked at already.
+    const flagged = sources.some((s) => !s.crossed_out && (s.notice === "retracted" || s.notice === "concern"));
     return { line, number: i + 1, state, sources, bad: state !== "dropped" && (flagged || state === "falls" || state === "check_again" || state === "no_source") };
   });
   const kept = rows.filter((r) => r.state !== "dropped");
@@ -72,7 +73,7 @@ export function summarize(report: Report, standing: Standing[]) {
 
 // My reports: the list, what a new version changed, and deleting one.
 export type Counts = Record<State, number>;
-export type Overview = { id: string; kind: "draft" | "question"; title: string; created_at: string; before: string | null; lines: Counts };
+export type Overview = { id: string; kind: "draft" | "question"; title: string; created_at: string; before: string | null; lines: Counts; attention: number };
 export type Changes = {
   lines: { line: string; words: "new" | "changed" | "same"; moved?: boolean; state_before: State | null; state: State }[];
   lines_gone: { id: string; text: string }[];
@@ -83,4 +84,6 @@ export type Changes = {
 export const listReports = () => call<Overview[]>("/api/reports");
 export const deleteReport = (id: string) => call<null>(`/api/reports/${at(id)}`, { method: "DELETE" });
 export const getChanges = (id: string) => call<Changes | null>(`/api/reports/${at(id)}/changes`);
-export const needsAttention = (c: Counts) => c.falls + c.check_again + c.no_source;
+
+/** Where a paper can be read. A pasted draft often gives only its DOI. */
+export const linkOf = (s: Source) => s.url ?? (s.doi ? `https://doi.org/${encodeURIComponent(s.doi).replaceAll("%2F", "/")}` : null);
