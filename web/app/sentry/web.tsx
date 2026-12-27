@@ -12,6 +12,7 @@ import { TABS } from "./phone";
 import Proof from "./proof";
 import ReadReport from "./report";
 import Sources from "./sources";
+import { AgentsPitch, INTRO, Problem, Roadmap, TowerPitch } from "./story";
 import { Icon, ThemeButton } from "./ui";
 import { useSentry, type Sentry, type Tab } from "./use-sentry";
 import Welcome from "./welcome";
@@ -61,15 +62,27 @@ function HomeBoard({ app }: { app: Sentry }) {
   const { report, crossed, source, setSource, line, setLine, change } = app;
   return (
     <>
-      <Screen id="welcome" title="Welcome" next={{ id: "demo", label: "Live demo" }}>
+      <Screen id="welcome" title="Welcome" next={{ id: "problem", label: "The problem" }}>
         <Welcome app={app} onStart={() => go("demo")} />
       </Screen>
-      <Screen id="demo" title="Live demo" intro="A sample report on one question: does using AI help students learn?" next={{ id: "proof", label: "The proof" }}>
+      <Screen id="problem" title="The problem" intro={INTRO.problem} next={{ id: "demo", label: "Live demo" }}>
+        <Problem />
+      </Screen>
+      <Screen id="demo" title="Live demo" intro={INTRO.demo} next={{ id: "proof", label: "The proof" }}>
         <Demo report={report} crossed={crossed} source={source} onSource={setSource} onChange={change} onLine={(id) => { setLine(id); go("proof"); }} />
       </Screen>
-      <Screen id="proof" title={`The proof: line ${lineNumber(report, line)}`} intro="Every line keeps the words it rests on, and where they came from.">
+      <Screen id="proof" title={`The proof: line ${lineNumber(report, line)}`} intro={INTRO.proof} next={{ id: "tower", label: "The tower" }}>
         <LineChips app={app} />
         <Proof report={report} crossed={crossed} line={line} />
+      </Screen>
+      <Screen id="tower" title="The tower" intro={INTRO.tower} next={{ id: "team", label: "The agents" }}>
+        <TowerPitch />
+      </Screen>
+      <Screen id="team" title="The agents" intro={INTRO.agents} next={{ id: "roadmap", label: "Roadmap" }}>
+        <AgentsPitch onWatch={() => app.setTab("agents")} />
+      </Screen>
+      <Screen id="roadmap" title="Roadmap" intro={INTRO.roadmap}>
+        <Roadmap />
       </Screen>
     </>
   );

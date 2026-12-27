@@ -9,6 +9,7 @@ import Demo from "./demo";
 import Overlays from "./overlays";
 import ReadReport from "./report";
 import Sources from "./sources";
+import { AgentsPitch, INTRO, Problem, Roadmap, TowerPitch } from "./story";
 import { Icon, ThemeButton, type IconName } from "./ui";
 import { useSentry, type Tab } from "./use-sentry";
 import Welcome from "./welcome";
@@ -74,8 +75,16 @@ export default function Phone({ report, crossed, onCrossed, start }: {
       <div className="screen" key={tab}>
         {tab === "home" && (
           <>
-            <p className="question">A sample report on one question: does using AI help students learn?</p>
+            <p className="question">{INTRO.demo}</p>
             <Demo report={report} crossed={crossed} source={source} onSource={setSource} onChange={change} onLine={openLine} />
+            <h3>The problem</h3>
+            <Problem />
+            <h3>The tower</h3>
+            <TowerPitch />
+            <h3>The agents</h3>
+            <AgentsPitch onWatch={() => setTab("agents")} />
+            <h3>Roadmap</h3>
+            <Roadmap />
           </>
         )}
         {tab === "report" && <ReadReport report={report} crossed={crossed} onToggle={toggle} />}
