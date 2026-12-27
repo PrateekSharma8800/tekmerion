@@ -114,6 +114,25 @@ impl Report {
         all
     }
 
+    /// Lines the user should look at first: those that no longer stand, those that
+    /// cite nothing, and those with a paper that was retracted or is in doubt,
+    /// even if another one still backs them. A paper that the user crossed out
+    /// was looked at already. Lines that only nobody checked are not in here.
+    pub fn need_attention(&self) -> usize {
+        let doubtful = |claim: &String| {
+            let source = self.claim(claim).and_then(|c| self.source(&c.source_id));
+            source.is_some_and(|s| {
+                !s.crossed_out && matches!(s.notice, Notice::Retracted | Notice::Concern)
+            })
+        };
+        let first = |(line, now): &(&Line, Standing)| match now.state {
+            State::Falls | State::CheckAgain | State::NoSource => true,
+            State::Stands | State::NotChecked => line.claims.iter().any(doubtful),
+            State::Dropped => false,
+        };
+        self.lines.iter().zip(self.judge()).filter(first).count()
+    }
+
     /// What the report leans on, the heaviest source first. Sources that change
     /// as many lines are level, and stay in the report's own order.
     ///
