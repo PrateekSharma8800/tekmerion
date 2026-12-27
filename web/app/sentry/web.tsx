@@ -5,13 +5,14 @@ import type { Crossed } from "@/lib/crossed";
 import type { Report } from "@/lib/types";
 import { ActivityList, AgentCards, MockNote, Monitor, NowList, PlanChange, useRunPlayer } from "./agents";
 import { BulbTab, CurtainTab, MeterTab } from "./control";
-import { LineCards, Paper } from "./home";
-import { lineNumber, linesUsing, sourceById } from "./model";
+import Demo from "./demo";
+import { lineNumber } from "./model";
 import Overlays from "./overlays";
 import { TABS } from "./phone";
+import Proof from "./proof";
 import ReadReport from "./report";
 import Sources from "./sources";
-import { Icon, SlideAction, ThemeButton } from "./ui";
+import { Icon, ThemeButton } from "./ui";
 import { useSentry, type Sentry, type Tab } from "./use-sentry";
 import Welcome from "./welcome";
 
@@ -20,7 +21,7 @@ type Next = { id: string; label: string };
 const go = (id: string) => document.getElementById(id)?.scrollIntoView();
 
 // One thing per screen. It comes in as you scroll to it, and offers the way to the next.
-function Screen({ id, title, next, children }: { id: string; title: string; next?: Next; children: ReactNode }) {
+function Screen({ id, title, intro, next, children }: { id: string; title: string; intro?: string; next?: Next; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const seen = new IntersectionObserver(([entry]) => {
@@ -35,6 +36,7 @@ function Screen({ id, title, next, children }: { id: string; title: string; next
   return (
     <section ref={ref} id={id} className={`full full-${id}`} aria-label={title}>
       <h2>{title}</h2>
+      {intro && <p className="intro-line">{intro}</p>}
       <div className="full-body">{children}</div>
       {next && (
         <button type="button" className="more" onClick={() => go(next.id)}>
@@ -56,40 +58,18 @@ function LineChips({ app }: { app: Sentry }) {
 }
 
 function HomeBoard({ app }: { app: Sentry }) {
-  const { report, crossed, source, setSource, toggle, openLive, line, setLine, change } = app;
-  const current = sourceById(report, source);
-  const off = crossed.has(source);
+  const { report, crossed, source, setSource, line, setLine, change } = app;
   return (
     <>
-      <Screen id="welcome" title="Welcome" next={{ id: "sources", label: "Sources" }}>
-        <Welcome app={app} onStart={() => go("sources")} />
+      <Screen id="welcome" title="Welcome" next={{ id: "demo", label: "Live demo" }}>
+        <Welcome app={app} onStart={() => go("demo")} />
       </Screen>
-      <Screen id="sources" title="Sources" next={{ id: "draft", label: "Lines of the draft" }}>
-        <div className="chips" role="group" aria-label="Sources">
-          {report.sources.map((s) => (
-            <button key={s.id} type="button" className="chip" aria-pressed={s.id === source} data-off={crossed.has(s.id)} onClick={() => setSource(s.id)}>({s.id}) {s.short}</button>
-          ))}
-        </div>
-        <article className="view big-view" key={source}>
-          <Paper report={report} sourceId={source} crossed={off} />
-          <span className="live" data-tone={off || current.retracted ? "bad" : "ok"}><i />{off ? "Off" : current.retracted ? "Retracted" : "Counted"}</span>
-          <div className="view-actions">
-            <a className="round" href={current.url} target="_blank" rel="noreferrer" aria-label={`Open ${current.name}`}><Icon name="link" /></a>
-            <button type="button" className="round" aria-label={`Full screen view of ${current.name}`} onClick={() => openLive(source)}><Icon name="expand" /></button>
-          </div>
-        </article>
-        <SlideAction key={`${source}-${off}`} tone={off ? "green" : "red"} label={off ? "Bring source back" : "Cross out source"} onDone={() => toggle(source)} />
-        <p className="note">Quoted by line {linesUsing(report, source).map((l) => lineNumber(report, l.id)).join(", ")}.</p>
+      <Screen id="demo" title="Live demo" intro="A sample report on one question: does using AI help students learn?" next={{ id: "proof", label: "The proof" }}>
+        <Demo report={report} crossed={crossed} source={source} onSource={setSource} onChange={change} onLine={(id) => { setLine(id); go("proof"); }} />
       </Screen>
-      <Screen id="draft" title="Lines of the draft" next={{ id: "proof", label: "The proof behind a line" }}>
-        <p className="note">Tap a line to see its proof.</p>
-        <LineCards report={report} crossed={crossed} current={line} onLine={(id) => { setLine(id); go("proof"); }} />
-      </Screen>
-      <Screen id="proof" title={`Line ${lineNumber(report, line)}: its proof`}>
+      <Screen id="proof" title={`The proof: line ${lineNumber(report, line)}`} intro="Every line keeps the words it rests on, and where they came from.">
         <LineChips app={app} />
-        <div className="proof-split">
-          <BulbTab key={line} report={report} crossed={crossed} line={line} onChange={change} />
-        </div>
+        <Proof report={report} crossed={crossed} line={line} />
       </Screen>
     </>
   );

@@ -5,7 +5,7 @@ import type { Crossed } from "@/lib/crossed";
 import type { Report } from "@/lib/types";
 import Agents from "./agents";
 import Control from "./control";
-import Home from "./home";
+import Demo from "./demo";
 import Overlays from "./overlays";
 import ReadReport from "./report";
 import Sources from "./sources";
@@ -14,7 +14,7 @@ import { useSentry, type Tab } from "./use-sentry";
 import Welcome from "./welcome";
 
 export const TABS: { id: Tab; icon: IconName; label: string; title: string }[] = [
-  { id: "home", icon: "home", label: "Home", title: "My draft" },
+  { id: "home", icon: "home", label: "Home", title: "Live demo" },
   { id: "report", icon: "doc", label: "Report", title: "Report" },
   { id: "lines", icon: "bulb", label: "Lines", title: "Line strength" },
   { id: "sources", icon: "grid", label: "Sources", title: "Sources" },
@@ -29,7 +29,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
   start: Tab;
 }) {
   const app = useSentry(report, crossed, onCrossed, start);
-  const { tab, setTab, source, setSource, line, setLine, mode, setMode, run, setRun, hit, change, toggle, openLine, openLive, setSheet } = app;
+  const { tab, setTab, source, setSource, line, setLine, mode, setMode, run, setRun, hit, change, toggle, openLine, setSheet } = app;
   const meta = TABS.find((t) => t.id === tab)!;
   const [welcome, setWelcome] = useState(start === "home");
 
@@ -74,8 +74,8 @@ export default function Phone({ report, crossed, onCrossed, start }: {
       <div className="screen" key={tab}>
         {tab === "home" && (
           <>
-            <p className="question">{report.question}</p>
-            <Home report={report} crossed={crossed} source={source} onSource={setSource} onToggle={toggle} onLine={openLine} onLive={openLive} />
+            <p className="question">A sample report on one question: does using AI help students learn?</p>
+            <Demo report={report} crossed={crossed} source={source} onSource={setSource} onChange={change} onLine={openLine} />
           </>
         )}
         {tab === "report" && <ReadReport report={report} crossed={crossed} onToggle={toggle} />}

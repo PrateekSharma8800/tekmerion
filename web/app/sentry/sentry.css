@@ -521,6 +521,63 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 .web .welcome-text > .about { font-size: 18px; }
 .web .welcome-actions { justify-content: flex-start; }
 
+/* One line under each screen's title */
+.sx .intro-line { max-width: 64ch; margin: -8px auto 12px; text-align: center; color: var(--s-soft); font-size: 15px; }
+
+/* The guided demo: three steps, one under the other */
+.demo { display: grid; gap: 14px; }
+.demo > section { display: grid; gap: 8px; min-width: 0; }
+.demo h4 { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 14px; font-weight: 600; }
+.demo h4 b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; color: #fff; background: var(--s-green); }
+.demo-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.sx .demo-source { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 16px; text-align: left; background: var(--s-card); border: 1px solid var(--s-edge); transition: border-color 0.2s, background 0.2s, transform 0.15s; }
+.sx .demo-source:hover, .sx .demo-lines button:hover { border-color: var(--s-on); }
+.sx .demo-source[aria-pressed="true"] { border-color: var(--s-on); background: var(--s-card2); box-shadow: inset 0 0 0 1px var(--s-on); }
+.demo-source strong { font-size: 13px; }
+.demo-source[data-off="true"] strong { text-decoration: line-through var(--s-bad) 2px; }
+.demo-source em { display: flex; gap: 4px; align-items: center; font-style: normal; font-size: 12px; font-weight: 600; color: var(--s-bad); }
+.demo-act { display: flex; flex-wrap: wrap; gap: 8px; }
+.sx .demo-cross { display: flex; gap: 8px; align-items: center; justify-content: center; min-height: 48px; padding: 0 24px; border-radius: 26px; font-weight: 600; color: #fff; background: var(--s-red); transition: filter 0.2s, transform 0.15s, background 0.3s; }
+.sx .demo-cross[data-off="true"] { background: var(--s-green); }
+.sx .demo-cross:hover { filter: brightness(1.12); }
+.sx .demo-reset { min-height: 48px; padding: 0 22px; border-radius: 26px; border: 1px solid var(--s-edge); }
+.sx .demo-reset:disabled { opacity: 0.45; cursor: default; }
+.sx :is(.demo-cross, .demo-reset:enabled, .demo-source, .demo-lines button):active { transform: scale(0.97); }
+.demo-sum { font-size: 15px; color: var(--s-soft); }
+.demo-sum[data-touched="true"] { font-weight: 600; color: var(--s-ink); }
+.demo-lines { display: grid; gap: 6px; }
+.sx .demo-lines button { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 0 10px; align-items: center; width: 100%; padding: 7px 12px; border-radius: 14px; text-align: left; background: var(--s-card); border: 1px solid var(--s-edge); transition: background 0.4s, border-color 0.4s, transform 0.15s; }
+.demo-lines .status { grid-row: span 2; justify-self: start; }
+.demo-text { font-weight: 500; }
+.demo-lines small { grid-column: 2; }
+.sx .demo-lines button[data-state="falls"] { border-color: var(--s-bad); background: color-mix(in srgb, var(--s-red) 16%, transparent); animation: s-shake 0.5s; }
+.demo-lines button[data-state="falls"] .demo-text > span { text-decoration: line-through var(--s-bad) 2px; color: var(--s-soft); }
+.sx .demo-lines button[data-state="check"] { border-color: var(--s-warn); background: color-mix(in srgb, var(--s-warn) 12%, transparent); }
+.web .demo-lines li:nth-child(3) button { transition-delay: 0.25s; }
+
+/* The proof of one line */
+.proof-card { display: grid; gap: 10px; justify-items: start; padding: 22px; border-radius: 24px; background: var(--s-card); border: 1px solid var(--s-edge); }
+.web .full-body > .proof-card { max-width: 820px; }
+.proof-card[data-state="falls"] { border-color: var(--s-bad); }
+.proof-card[data-state="check"] { border-color: var(--s-warn); }
+.proof-line { font-size: 20px; font-weight: 600; line-height: 1.35; }
+.proof-card[data-state="falls"] .proof-line { text-decoration: line-through var(--s-bad) 2px; color: var(--s-soft); }
+.proof-card .read-quotes { display: grid; gap: 12px; justify-self: stretch; }
+.sx .proof-card blockquote { margin: 0; font-size: 16px; }
+.proof-card a, .read-quotes a { color: inherit; }
+.sx .proof-new { justify-self: stretch; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--s-green) 20%, transparent); }
+
+@media (min-width: 900px) and (max-height: 820px) {
+  .web .demo { gap: 8px; }
+  .web .demo > section { gap: 5px; }
+  .sx .web .demo-source { padding: 6px 12px; }
+  .sx .web .demo-cross, .sx .web .demo-reset { min-height: 40px; }
+  .sx .web .demo-lines button { padding: 3px 12px; }
+  .web .demo-lines { gap: 4px; }
+  .web .demo-lines small { font-size: 11px; }
+  .web .demo .note { display: none; }
+}
+
 /* The frames on /mobile sit in a wide window, so their text must not grow with it. */
 .sx.showcase .welcome h1 { font-size: 34px; }
 
