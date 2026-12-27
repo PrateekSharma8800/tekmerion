@@ -17,7 +17,7 @@ export type Got<T> = { ok: true; data: T } | { ok: false; why: string };
 
 export const NO_ANSWER = "We couldn’t reach the server. Try again in a moment.";
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<Got<T>> {
+export async function call<T>(path: string, init: RequestInit = {}): Promise<Got<T>> {
   try {
     const res = await fetch(path, { cache: "no-store", ...init });
     // 204 has no body, and "null" is an answer too: undefined means it couldn't be read.
