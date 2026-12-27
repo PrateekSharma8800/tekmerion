@@ -19,7 +19,9 @@ pub use discovery::Discovery;
 pub use draft::{
     Draft, DraftLine, DraftRef, find_dois, parse_draft, parse_refs, read_lines, split_draft,
 };
-pub use draft_file::{MAX_DRAFT_BYTES, read_docx_draft, read_draft_bytes, read_pdf_draft};
+pub use draft_file::{
+    MAX_DRAFT_BYTES, read_docx_draft, read_draft_bytes, read_pdf_draft, read_pdf_text,
+};
 pub use extract::extract;
 pub use http::{Fetch, Page, Web};
 pub use includes::{
