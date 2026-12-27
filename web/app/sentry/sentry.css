@@ -592,6 +592,9 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
   .web .demo .note { display: none; }
 }
 
+/* Lists lose their margin above, so they need it back to sit in the middle of a wide screen. */
+.sx .full-body > :is(ol, ul, p) { margin-inline: auto; }
+
 /* The frames on /mobile sit in a wide window, so their text must not grow with it. */
 .sx.showcase .welcome h1 { font-size: 34px; }
 
