@@ -6,6 +6,7 @@ export type Source = {
   short: string;
   about: string;
   url: string;
+  doi?: string; // what Crossref is asked about
   retracted?: string; // when it was retracted, if it was
   includes?: string[]; // ids of sources this one already counted
 };
