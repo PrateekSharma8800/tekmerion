@@ -25,7 +25,7 @@ use tekmerion_core::{
     Report, Review, Source, Standing, Suggestion,
 };
 
-pub use accounts::User;
+pub use accounts::{User, cookie, cookie_in, secret_key, session_cookie};
 pub use backup::restore;
 pub use jobs::{Job, JobKind, JobState};
 pub use news::{Letter, LetterItem, News, Watched};
@@ -130,7 +130,10 @@ impl IntoResponse for Error {
             e @ (Error::TooManyTries | Error::TooManyAccounts) => {
                 (StatusCode::TOO_MANY_REQUESTS, e.to_string())
             }
-            e @ Error::NoMail => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+            e @ Error::SignInAgain => (StatusCode::FORBIDDEN, e.to_string()),
+            e @ (Error::NoMail | Error::NoGoogle) => {
+                (StatusCode::SERVICE_UNAVAILABLE, e.to_string())
+            }
             e @ Error::Full => {
                 eprintln!("the database is full: raise TEKMERION_DB_MB or make room");
                 (StatusCode::INSUFFICIENT_STORAGE, e.to_string())

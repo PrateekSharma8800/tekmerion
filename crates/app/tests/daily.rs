@@ -98,7 +98,7 @@ fn program() -> Program {
         program: env!("CARGO_BIN_EXE_app").into(),
     };
     let jobs = Jobs::new(store.clone(), agents::Store::in_memory().unwrap(), setup);
-    let router = router(store.clone(), false, jobs.clone(), None);
+    let router = router(store.clone(), false, jobs.clone(), None, None);
     (store, jobs, router, web)
 }
 
@@ -499,7 +499,7 @@ async fn a_forgotten_password_gets_a_link_and_a_stranger_gets_the_same_answer() 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 
     let (ask, asked) = tokio::sync::mpsc::channel(10);
-    let router = router(store.clone(), false, jobs, Some(ask));
+    let router = router(store.clone(), false, jobs, Some(ask), None);
     let mut answers = Vec::new();
     for email in ["nobody@test.in", "me@test.in"] {
         answers.push(send(&router, "POST", path, "", &body(email)).await);

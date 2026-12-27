@@ -43,7 +43,7 @@ fn program(reader: &str) -> (Router, String) {
     let user = store.sign_up("a@test.in", "a long password").unwrap();
     let session = store.start_session(&user).unwrap();
     let cookie = format!("tekmerion_session={session}");
-    (router(store, false, jobs, None), cookie)
+    (router(store, false, jobs, None, None), cookie)
 }
 
 const READER: &str = env!("CARGO_BIN_EXE_app");

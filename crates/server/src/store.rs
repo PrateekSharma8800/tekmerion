@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 12] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -31,6 +31,10 @@ const STEPS: [&str; 11] = [
     "ALTER TABLE reports ADD COLUMN before TEXT REFERENCES reports (id) ON DELETE SET NULL;
      CREATE INDEX reports_by_before ON reports (before);",
     include_str!("shares.sql"),
+    // Google's id for a user who signs in with it. Without a password of their
+    // own, `password` is empty.
+    "ALTER TABLE users ADD COLUMN google TEXT;
+     CREATE UNIQUE INDEX users_by_google ON users (google);",
 ];
 
 #[derive(Debug)]
@@ -42,8 +46,12 @@ pub enum Error {
     TooManyTries,
     /// Too many new accounts at once, whoever is making them.
     TooManyAccounts,
+    /// Someone without a password must show in another way that it is them.
+    SignInAgain,
     /// No mail server is set up.
     NoMail,
+    /// Signing in with Google is not set up.
+    NoGoogle,
     /// The database has reached the size it may have.
     Full,
     Database(String),
@@ -59,7 +67,9 @@ impl std::fmt::Display for Error {
             Error::TooManyAccounts => {
                 write!(f, "too many new accounts right now. Try again in an hour")
             }
+            Error::SignInAgain => write!(f, "sign in with Google again first"),
             Error::NoMail => write!(f, "we can't send emails yet"),
+            Error::NoGoogle => write!(f, "signing in with Google is not set up"),
             Error::Full => write!(
                 f,
                 "there is no room for more right now. What is saved is safe"

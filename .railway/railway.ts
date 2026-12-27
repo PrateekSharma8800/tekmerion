@@ -29,7 +29,7 @@ export default defineRailway(() => {
   return project("tekmerion", {
     // Secrets are set on Railway and never written here.
     variables: {
-      ignore: ["*_API_KEY", "TEKMERION_SMTP", "TEKMERION_MAIL_FROM", "TEKMERION_URL", "TEKMERION_ALERT_URL"],
+      ignore: ["*_API_KEY", "TEKMERION_SMTP", "TEKMERION_MAIL_FROM", "TEKMERION_URL", "TEKMERION_ALERT_URL", "TEKMERION_GOOGLE_ID", "TEKMERION_GOOGLE_SECRET"],
     },
     resources: [backend, data],
   });

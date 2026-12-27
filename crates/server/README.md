@@ -17,7 +17,8 @@ The backend runs on `http://127.0.0.1:4000` and saves to `tekmerion.db` in the f
 |---|---|
 | `POST /api/account`: make an account, and sign in | `email`, `password` (10 to 200 characters) |
 | `POST /api/session`: sign in | `email`, `password` |
-| `GET /api/session`: who is signed in | |
+| `GET /api/session`: who is signed in. `has_password` is `false` for someone who only uses Google | |
+| `GET /api/session/google`: a link, not a call. Sends the browser to Google, and back signed in | |
 | `DELETE /api/session`: sign out | |
 | `PUT /api/account/password`: change it. Signs out everywhere else | `password`, `new_password` |
 | `POST /api/account/forgot`: sends a link by email. Needs no session | `email` |
@@ -29,11 +30,29 @@ Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as 
 - A report belongs to the user who made it. To anyone else it answers 404, the same as a report that doesn't exist.
 - One check in `accounts.rs` covers every route with `{report}` in it, so a new route there is covered too.
 - `store.create(...)` makes a report with no owner, which nobody can open over HTTP. For a user, call `store.create_for(&user, ...)`. Reports from before accounts have no owner either.
+- `password` can be left out by someone without one, when they delete the account or set a password. Then they must have signed in within the last 10 minutes. Else the answer is 403, and the website sends them to Google again.
 - After 10 wrong passwords an email has to wait 15 minutes.
 - A deleted account stays in the backups for up to 7 days, like a deleted report. The website must say so.
 - 60 new accounts an hour can be made, for everyone together. A user can have 100 reports, and 5 MB for all of them: two of the longest drafts, or about 40 usual ones. Past that nothing new can be saved, but there is 1 MB more for work on what they have. Agents and the daily check are never stopped by it.
 - `forgot` is in `crates/app`, which has the mail server. It always answers 202, so it doesn't tell who has an account. Without a mail server it answers 503.
 - The link is `<website>/new-password#<key>`. It works once, for one hour. One user gets at most 3 in an hour.
+
+### Signing in with Google
+
+The button is a plain link to `/api/session/google`, so the page loads nothing from Google. When it works, the browser lands on `/`. When it doesn't, it lands on `/sign-in?google=` and one word, which the website must explain:
+
+| Word | Means |
+|---|---|
+| `taken` | This email has an account with a password. Sign in with that |
+| `cancelled` | They went back without choosing an account |
+| `busy` | Too many new accounts this hour |
+| `failed` | Anything else. Try again |
+
+- We ask Google only for the email and its id for that person. We know them by the id, so a changed email still opens the same account.
+- An account with a password is never joined to Google by its email. Nobody checks that email when the account is made, so someone else could be waiting in it.
+- It needs three settings: `TEKMERION_GOOGLE_ID`, `TEKMERION_GOOGLE_SECRET` and `TEKMERION_URL`. Without them it answers 503.
+- To make the first two: in the [Google Cloud console](https://console.cloud.google.com/auth/clients), add an OAuth client of type "Web application". Its redirect address is `<website>/api/session/google/done`, with exactly the address in `TEKMERION_URL`. Publish the app under "Audience", or only the test users you name can sign in.
+- The code is in `crates/app/src/google.rs`, because this crate doesn't use the network.
 
 **Still missing:** the website has no `/new-password` page yet, and nobody checks that a new account's email is really theirs.
 
