@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deleteReport, getChanges, looking, needsAttention, summarize, type Report, type Standing } from "./check.ts";
+import { deleteReport, getChanges, cantSend, linkOf, looking, summarize, type Report, type Standing } from "./check.ts";
 
 const report: Report = {
   id: "r", title: "t",
@@ -54,6 +54,20 @@ test("a 204 and a null answer both count as answers, and a page of HTML doesn't"
   globalThis.fetch = real;
 });
 
-test("a line that was only not checked does not need attention", () => {
-  assert.equal(needsAttention({ stands: 1, not_checked: 5, falls: 1, check_again: 2, no_source: 3, dropped: 4 }), 6);
+test("a retracted paper is named on its line, until the user crosses it out", () => {
+  assert.deepEqual(summarize(report, standing).attention[0].flagged.map((s) => s.id), ["s1"]);
+  const seen = { ...report, sources: report.sources.map((s) => ({ ...s, crossed_out: s.id === "s1" })) };
+  assert.deepEqual(summarize(seen, standing).attention.map((r) => r.number), [3]);
+});
+
+test("an empty file and one over 10 MB are not sent", () => {
+  assert.match(cantSend({ size: 0 })!, /empty/);
+  assert.match(cantSend({ size: 10_000_001 })!, /10 MB/);
+  assert.equal(cantSend({ size: 10_000_000 }), null);
+});
+
+test("a paper with only a DOI has a link too", () => {
+  assert.equal(linkOf({ url: null, doi: "10.1/a b" }), "https://doi.org/10.1/a%20b");
+  assert.equal(linkOf({ url: "https://x.org", doi: "10.1/a" }), "https://x.org");
+  assert.equal(linkOf({ url: null, doi: null }), null);
 });

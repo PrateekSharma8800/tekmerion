@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
-import { approve, ask, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
+import { approve, ask, cantSend, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
 import type { Run as Snapshot } from "../../lib/run";
 import { addRun, fromRuns, openSavedRun } from "../../lib/watch";
 import { ThemeButton } from "../sentry/ui";
@@ -71,13 +71,15 @@ function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string
     const form = new FormData(event.currentTarget);
     const word = (name: string) => String(form.get(name) ?? "").trim();
     const file = form.get("file");
-    const chosen = file instanceof File && file.size ? file : null;
+    const chosen = file instanceof File && file.name ? file : null;
     if (!asking && !chosen && !word("text")) return setWhy("Paste your draft, or choose a file.");
+    const problem = !asking && chosen && cantSend(chosen);
+    if (problem) return setWhy(problem);
     if (asking && !word("question")) return setWhy("Type your question.");
     setSending(true);
     setWhy("");
     const got = asking ? await ask(word("question"))
-      : chosen ? await saveFile(chosen, replaces)
+      : chosen ? await saveFile(chosen, word("title"), replaces)
       : await saveText(word("title") || "My draft", word("text"), replaces);
     setSending(false);
     if (!got.ok) return setWhy(got.why);

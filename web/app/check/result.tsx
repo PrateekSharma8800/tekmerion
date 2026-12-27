@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getChanges, getRun, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
+import { count, findPaper, getChanges, getRun, linkOf, looking, setDoi, summarize, type Changes, type Found, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
@@ -34,12 +34,14 @@ export default function Result({ id }: { id: string }) {
     setGot({ report: report.data, standing: standing.data, log: log.data });
   }, [id]);
 
+  const askIncluded = useCallback(() => readIncluded(id).then((found) => { if (found.ok) setIncluded(found.data); }), [id]);
+
   useEffect(() => {
     void Promise.resolve().then(read);
     // These two are slower, and the report doesn't wait for them.
     void getChanges(id).then((since) => since.ok && setChanges(since.data));
-    void readIncluded(id).then((found) => found.ok && setIncluded(found.data));
-  }, [id, read]);
+    void askIncluded();
+  }, [id, read, askIncluded]);
 
   // The papers are looked up after a draft is saved: ask again every 2 seconds, for a minute.
   const waiting = got !== null && looking(got.report);
@@ -90,8 +92,8 @@ export default function Result({ id }: { id: string }) {
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <a href={`#steps=${encodeURIComponent(id)}`}>Watch how it was made</a>
       <p className="check-card" role="status">
-        <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
-        {unchecked} of {total} lines were not checked.
+        <b>{attention.length ? `${attention.length} of ${count(total, "line")} ${attention.length === 1 ? "needs" : "need"} attention.` : "No problem found so far."}</b>{" "}
+        {unchecked} of {count(total, "line")} {unchecked === 1 ? "was" : "were"} not checked.
       </p>
       {why && <p className="check-why" role="alert">{why}</p>}
       {changes && <Since changes={changes} report={report} />}
@@ -122,12 +124,13 @@ export default function Result({ id }: { id: string }) {
         {report.sources.map((s) => (
           <li key={s.id} className="check-card">
             <div className="check-source-name" data-off={s.crossed_out}>
-              <b>{named(s.id)}</b> {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
+              <b>{named(s.id)}</b> {linkOf(s) ? <a href={linkOf(s)!} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
               <small data-notice={s.notice}>{NOTICE[s.notice]}{s.includes.length > 0 && `. Already counts ${s.includes.map(named).join(" ")}`}</small>
             </div>
             <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => crossOut(id, s.id, !s.crossed_out))}>
               {s.crossed_out ? "Bring back" : "Cross out"}
             </button>
+            {!s.doi && <FindPaper report={id} source={s.id} busy={busy} change={change} after={askIncluded} />}
           </li>
         ))}
       </ul>
@@ -149,13 +152,44 @@ export default function Result({ id }: { id: string }) {
   );
 }
 
+// A reference without a DOI can't be checked for a retraction. We look for the paper, and the user says which one it is.
+function FindPaper({ report, source, busy, change, after }: { report: string; source: string; busy: boolean; change: Change; after: () => Promise<void> }) {
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [say, setSay] = useState("");
+  const [asking, setAsking] = useState(false);
+
+  async function find() {
+    setAsking(true);
+    setSay("");
+    const got = await findPaper(report, source);
+    setAsking(false);
+    setFound(got.ok ? got.data.found : null);
+    setSay(!got.ok ? got.why : got.data.why ?? (got.data.found.length ? "Is one of these your paper?" : "We didn’t find it in Crossref. That doesn’t make it wrong: many books and reports are not listed there."));
+  }
+
+  return (
+    <div className="check-find">
+      <button type="button" className="check-back" disabled={asking || busy} onClick={() => void find()}>{asking ? "Looking…" : "Find this paper"}</button>
+      {say && <p role="status">{say}</p>}
+      {found?.map((f) => (
+        <div key={f.doi} className="check-source">
+          <a href={linkOf({ url: null, doi: f.doi })!} target="_blank" rel="noreferrer">{f.title}</a>
+          <small>{[f.authors.length > 2 ? `${f.authors[0]} et al.` : f.authors.join(" and "), f.year, f.journal].filter(Boolean).join(", ")}</small>
+          <small data-notice={f.notice}>{NOTICE[f.notice]}</small>
+          <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => setDoi(report, source, f.doi)).then((ok) => { if (ok) void after(); })}>This is my paper</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // What this version changed, compared with the one before it.
 function Since({ changes, report }: { changes: Changes; report: Record_ }) {
   const number = (id: string) => report.lines.findIndex((l) => l.id === id) + 1;
-  const count = changes.lines.length + changes.lines_gone.length + changes.sources_gone.length;
+  const all = changes.lines.length + changes.lines_gone.length + changes.sources_new.length + changes.sources_gone.length;
   return (
     <details className="check-card">
-      <summary>{count ? `${count} changes since the last version` : "No changes since the last version"}</summary>
+      <summary>{all ? `${count(all, "change")} since the last version` : "No changes since the last version"}</summary>
       <ul>
         {changes.lines.map((c) => (
           <li key={c.line}>
@@ -164,6 +198,7 @@ function Since({ changes, report }: { changes: Changes; report: Record_ }) {
           </li>
         ))}
         {changes.lines_gone.map((l) => <li key={l.id}>Removed line: {l.text}</li>)}
+        {changes.sources_new.map((id) => <li key={id}>New paper: {report.sources.find((s) => s.id === id)?.title}</li>)}
         {changes.sources_gone.map((s) => <li key={s.id}>Removed paper: {s.text}</li>)}
       </ul>
     </details>
@@ -193,11 +228,14 @@ function LineRow({ row, report, named, busy, change }: {
   return (
     <li className="check-card" data-bad={row.bad}>
       <small>Line {row.number}: {STATE[row.state]}</small>
+      {row.flagged.map((s) => (
+        <b key={s.id} className="check-flag">{s.notice === "retracted" ? "Cites a retracted paper" : "Cites a paper with an expression of concern"} {named(s.id)}</b>
+      ))}
       <p>{line.text} {has.map(named).join(" ")}</p>
       {line.rests_on.length > 0 && <small>Rests on line {line.rests_on.map(number).join(", ")}</small>}
 
       <details>
-        <summary>{has.length ? "Sources and quotes" : "No paper is cited for this line"}</summary>
+        <summary className="check-more">{has.length ? "Sources and quotes" : "No paper is cited for this line"}</summary>
         {report.sources.filter((s) => has.includes(s.id)).map((s) => {
           const quotes = report.claims.filter((c) => c.source_id === s.id && c.quote && line.claims.includes(c.id));
           return (
