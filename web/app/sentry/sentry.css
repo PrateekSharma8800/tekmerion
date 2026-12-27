@@ -602,8 +602,10 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
   .web .demo .note { display: none; }
 }
 
-/* Lists lose their margin above, so they need it back to sit in the middle of a wide screen. */
-.sx .full-body > :is(ol, ul, p) { margin-inline: auto; }
+.sx .web-nav a { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 24px; color: var(--s-soft); text-decoration: none; }
+.sx .web-nav a:hover { color: var(--s-ink); }
+.web > footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; margin-bottom: 6px; }
+.web > footer a { display: inline-block; padding: 6px 0; color: var(--s-ink); }
 
 /* Lists lose their margin above, so they need it back to sit in the middle of a wide screen. */
 .sx .full-body > :is(ol, ul, p) { margin-inline: auto; }
@@ -667,7 +669,8 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 .web .popup { left: auto; width: 360px; right: 16px; }
 @keyframes s-toast-web { 0% { transform: translateX(120%); opacity: 0; } 12%, 88% { transform: none; opacity: 1; } 100% { transform: translateX(120%); opacity: 0; } }
 @media (max-width: 1060px) {
-  .sx .web-nav button { padding: 0 12px; }
+  .sx .web-nav :is(button, a) { padding: 0 12px; }
+  .web-nav svg { display: none; }
 }
 
 /* On a small screen the phone app is the page. Keep in step with app.tsx. */
