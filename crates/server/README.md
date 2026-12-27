@@ -71,7 +71,7 @@ Every path below starts with `/api/reports`.
 | `GET /{report}/saved-run`: the report and its log as one file | |
 | `GET /{report}/standing`: what stands, falls, needs a check or was never checked | |
 | `GET /{report}/leaning`: for each source, the lines that would fall or need a check without it. The heaviest source comes first | |
-| `GET /{report}/changes`: what this draft changed since the one it replaces: new, changed and missing lines and papers, and lines that stand differently now. `null` if it replaces none | |
+| `GET /{report}/changes`: what this draft changed since the one it replaces: new, changed, moved (`moved: true`, only the fewest lines that explain the new order) and missing lines and papers, and lines that stand differently now. Heavily rewritten lines are paired when they stand alone between the same matched neighbours or share most of their rarer words. `null` if it replaces none | |
 | `PUT /{report}/share`: makes a link, or gives the one there is: `key`, `made_at`. `GET` shows it, or `null` | |
 | `DELETE /{report}/share`: the link stops working at once | |
 | `GET /{report}/comments`: what people with the link wrote, oldest first | |
