@@ -153,7 +153,7 @@ fn match_ref_prefix(row: &str) -> Option<(usize, usize, usize)> {
 
 fn is_heading(row: &str) -> bool {
     static HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^[^\p{L}\d]*(?:(?:\d{1,2}|[ivx]+)[.)]?\s+)?(?:references(?: and notes| cited)?|bibliography|works cited|literature cited|reference list|sources|संदर्भ(?: सूची)?|सन्दर्भ(?: सूची)?)[^\p{L}]*$").unwrap()
+        Regex::new(r"(?i)^[^\p{L}\d]*(?:(?:\d{1,2}(?:\.\d{1,2})*|[ivx]+)[.)]?\s+)?(?:references(?: and notes| cited)?|referencias(?:\s+bibliográficas)?|referências|daftar\s+pustaka|referensi|bibliography|works cited|literature cited|reference list|sources|संदर्भ(?: सूची)?|सन्दर्भ(?: सूची)?)[^\p{L}]*$").unwrap()
     });
     HEADING_RE.is_match(row)
 }
@@ -329,6 +329,37 @@ fn unnamed_list(rows: &[&str]) -> Option<usize> {
     first.filter(|_| size >= 2)
 }
 
+// Some PDFs emit an entire page as one row, even joining the heading
+// to the first surname. Require a second complete entry after an entry ending.
+fn flattened_list(text: &str) -> Option<(String, String)> {
+    static GAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]+").unwrap());
+    let (body, list) = text.rsplit_once("References")?;
+    if !body.ends_with(char::is_whitespace) || !is_full_reference(list) {
+        return None;
+    }
+    let mut refs = String::new();
+    let mut start = 0;
+    for gap in GAP.find_iter(list) {
+        let before = &list[..gap.start()];
+        let end = before.ends_with(['.', ')'])
+            || (gap.len() >= 2
+                && before
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|s| s.contains("://")));
+        if end && is_full_reference(&list[gap.end()..]) {
+            refs.push_str(&list[start..gap.start()]);
+            refs.push('\n');
+            start = gap.end();
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    refs.push_str(&list[start..]);
+    Some((body.trim_end().to_string(), refs))
+}
+
 pub fn split_draft(text: &str) -> (String, String) {
     let cleaned = clean(text);
     let rows: Vec<&str> = cleaned.split('\n').collect();
@@ -365,6 +396,9 @@ pub fn split_draft(text: &str) -> (String, String) {
         body.push('\n');
         body.push_str(rows[i][..at].trim_end());
         return (body, from(i + 1));
+    }
+    if let Some(parts) = flattened_list(&cleaned) {
+        return parts;
     }
     if let Some(i) = unnamed_list(&rows) {
         return cut(i, 0);
@@ -866,6 +900,22 @@ pub fn parse_draft_with_notes(text: &str, notes: &[String]) -> Draft {
             author_year = true;
         }
     }
+    // Numbering the bibliography does not rule out author-year citations.
+    // Keep the printed number, and require a publication year in parentheses
+    // so a date in the title or journal details cannot supply the year.
+    if !author_year {
+        for r in refs.iter().filter(|r| !r.clash) {
+            let text = r.text.trim_start_matches('.').trim_start();
+            if let Some((first, list, year)) = reference_start(text) {
+                // A weaker candidate can make another entry ambiguous, but
+                // must never win a match by itself.
+                let mut entry = author_entry(r.n, &first, &list, &year);
+                entry.eligible =
+                    author_list_re().is_match(text) || organization_re().is_match(text);
+                authors.push(entry);
+            }
+        }
+    }
     let known: HashSet<usize> = if author_year {
         HashSet::new()
     } else {
@@ -899,6 +949,7 @@ const YEAR: &str = r"(?:19|20)\d{2}[a-z]?";
 /// Who wrote a reference in an author-year list, and when.
 struct Authors {
     n: usize,
+    eligible: bool,
     first: String,
     /// The first letter of the first author's given name.
     initial: Option<char>,
@@ -914,6 +965,16 @@ fn name_key(name: &str) -> String {
         .to_lowercase()
 }
 
+fn organization_re() -> &'static Regex {
+    static ORG_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"^["“‘'*_\s]*(\p{{Lu}}[\p{{L}}&'’-]+(?:\s+(?:\p{{Lu}}[\p{{L}}&'’-]*|of|and|for|the|in|on)){{0,7}})\.?\s*\(\s*{YEAR}\s*\)"#
+        ))
+        .unwrap()
+    });
+    &ORG_RE
+}
+
 /// A row starts a reference only with a surname (or organization name)
 /// followed by initials, a first name, a second author, "et al." or the year.
 /// A wrapped row that merely holds a year does not.
@@ -924,22 +985,16 @@ fn reference_start(row: &str) -> Option<(String, String, String)> {
         ))
         .unwrap()
     });
-    static ORG_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r#"^["“‘'*_\s]*(\p{{Lu}}[\p{{L}}&'’-]+(?:\s+(?:\p{{Lu}}[\p{{L}}&'’-]*|of|and|for|the|in|on)){{0,7}})\.?\s*\(\s*{YEAR}\s*\)"#
-        ))
-        .unwrap()
-    });
     static YEAR_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"\b({YEAR})\b")).unwrap());
     let first = START_RE
         .captures(row)
-        .or_else(|| ORG_RE.captures(row))?
+        .or_else(|| organization_re().captures(row))?
         .get(1)?
         .as_str()
         .to_string();
     let year = YEAR_RE.captures(row)?.get(1)?;
-    if year.start() > 300 {
+    if year.start() > 300 && !author_list_re().is_match(row) {
         return None;
     }
     let authors = row[..year.start()].to_string();
@@ -982,8 +1037,38 @@ fn surnames(authors: &str) -> Vec<String> {
         .collect()
 }
 
+fn author_entry(n: usize, first: &str, list: &str, year: &str) -> Authors {
+    Authors {
+        n,
+        eligible: true,
+        first: name_key(first),
+        initial: initial_after(list, first),
+        second: surnames(list).into_iter().nth(1),
+        year: year.to_string(),
+    }
+}
+
+// A column break can put the year beside the last author. Join only
+// initialled author lists ending in a parenthesized year, before deciding
+// which rows start entries. Otherwise the last author can get the citation.
+fn author_list_re() -> &'static Regex {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| {
+        let author = format!(r"{NAME}(?:[ \t]+{NAME})?,\s*(?:\p{{Lu}}\.[\s-]*)+");
+        Regex::new(&format!(
+            r"(?m)^[ \t]*{author}(?:,?\s*(?:&\s*|(?:and|y)\s+)?{author})*,?\s*\(\s*{YEAR}\s*\)"
+        ))
+        .unwrap()
+    });
+    &LIST
+}
+
+fn join_author_rows(text: &str) -> std::borrow::Cow<'_, str> {
+    author_list_re().replace_all(text, |c: &regex::Captures| c[0].replace('\n', " "))
+}
+
 fn parse_author_year_refs(text: &str) -> (Vec<DraftRef>, Vec<Authors>) {
     let cleaned = clean(text);
+    let cleaned = join_author_rows(&cleaned);
     let mut entries: Vec<String> = Vec::new();
     let mut prev_ended = false;
     for raw_row in cleaned.split('\n') {
@@ -1012,13 +1097,7 @@ fn parse_author_year_refs(text: &str) -> (Vec<DraftRef>, Vec<Authors>) {
         let n = idx + 1;
         let parsed = reference_start(&text);
         if let Some((first, list, year)) = &parsed {
-            authors.push(Authors {
-                n,
-                first: name_key(first),
-                initial: initial_after(list, first),
-                second: surnames(list).into_iter().nth(1),
-                year: year.clone(),
-            });
+            authors.push(author_entry(n, first, list, year));
         }
         let dois = if parsed.is_some() {
             find_dois(&text)
@@ -1092,7 +1171,7 @@ impl Cited {
                     .is_none_or(|s| a.second.as_ref() == Some(s))
         });
         let hit = hits.next()?;
-        hits.next().is_none().then_some(hit.n)
+        (hit.eligible && hits.next().is_none()).then_some(hit.n)
     }
 }
 
