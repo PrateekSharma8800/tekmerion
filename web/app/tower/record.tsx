@@ -81,6 +81,7 @@ export default function RecordTower({ id }: { id: string }) {
         {most ? <>{report.title}: it leans most on <em>{named(most.source)}</em>.</> : <>{report.title}: no single paper changes a line.</>}
       </h2>
       {most && <p className="tower-why">Without it, {most.falls.length} would fall and {most.check.length} would need a look.</p>}
+      {report.saved_run && <p className="tower-why">A saved run from {report.saved_run.slice(0, 10)}. It is not live.</p>}
       {why && <p className="tower-say" role="alert">{why}</p>}
 
       {tower.planks.length ? (

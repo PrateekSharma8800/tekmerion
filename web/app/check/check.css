@@ -38,6 +38,17 @@
 .check fieldset { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; border: 0; }
 .check .check-pick { grid-template-columns: 24px 1fr; align-items: center; min-height: 44px; color: var(--s-ink); font-size: 14px; }
 .sx.check .check-pick input { width: 20px; min-height: 20px; padding: 0; }
+.watch { display: grid; gap: 10px; min-width: 0; }
+.watch ul { overflow-wrap: anywhere; }
+.sx.check .watch [data-alarm="true"] { border-color: var(--s-warn); }
+.watch [data-alarm] ul { max-height: 240px; overflow-y: auto; margin-top: 6px; }
+.sx.check .watch [data-alarm] li { padding: 4px 0; color: var(--s-soft); }
+.watch-agents { display: flex; flex-wrap: wrap; gap: 8px; }
+.sx.check .watch-agents li { padding: 8px 14px; border: 1px solid var(--s-edge); border-radius: 16px; background: var(--s-card); font-weight: 600; }
+.sx.check .watch-agents li[data-on="true"] { border-color: var(--s-on); background: var(--s-card2); }
+.watch-agents small { font-weight: 400; }
+.watch-play { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sx.check .watch-play input { flex: 1; min-width: 140px; min-height: 44px; padding: 0; accent-color: var(--s-green); }
 .check-preview { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; }
 .sx.check .check-pick input { flex: none; }
 .sx.check .check-card .check-go { margin-top: 8px; }

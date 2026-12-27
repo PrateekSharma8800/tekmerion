@@ -86,7 +86,9 @@ export default function Result({ id }: { id: string }) {
   return (
     <article className="check-result">
       <h2>{report.title}</h2>
+      {report.saved_run && <p className="check-card">A saved run from {report.saved_run.slice(0, 10)}. It is not live.</p>}
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
+      <a href={`#steps=${encodeURIComponent(id)}`}>Watch how it was made</a>
       <p className="check-card" role="status">
         <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
         {unchecked} of {total} lines were not checked.
