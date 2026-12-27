@@ -27,6 +27,8 @@ A run is work the agents do for a user. All of these need a session (see `crates
 | `POST /api/reports/{report}/sources/{source}/pdf`: check the lines that wait for one paper against the user's own PDF of it | a form with `file`, and `sure` |
 | `POST /api/reports/{report}/second`: look for a second paper for the lines that have only one | |
 | `GET /api/reports/{report}/included`: which papers may already count another one | |
+| `GET /api/reports/{report}/sources/{source}/lookup`: papers that a reference without a DOI may be | |
+| `PUT /api/reports/{report}/sources/{source}/doi`: the DOI that the user confirmed | `doi`, or `null` to take it away |
 
 1. `POST /api/runs`. The Planner makes a plan, and the run waits with `state: needs_user`.
 2. The user approves it with `PUT .../plan`. Ask for the run every few seconds to show progress. `run.state` has the step.
@@ -102,6 +104,24 @@ If a review already counted a study, a line that cites both rests on one thing. 
 - The lines start as `not_checked`, because nobody has looked whether the papers say so. A line that cites nothing is `no_source`.
 - The papers are looked up in Crossref right after the answer, up to 50 in one request, and then once a day like any other report. 117 papers took 17 seconds.
 - Up to 1,000 lines and 300 references. If one thing in it is wrong, nothing is saved.
+
+## A reference without a DOI
+
+Without a DOI nobody can ask whether a paper was retracted, so its `notice` stays `not_checked`. `GET /api/reports/{report}/sources/{source}/lookup` looks for it in Crossref. It uses no AI and changes nothing.
+
+```json
+{
+  "found": [{ "doi": "10.1057/s41599-025-04787-y", "title": "The effect of ChatGPT on …", "authors": ["Wang", "Fan"], "year": 2025, "journal": "Humanities and Social Sciences Communications", "notice": "retracted" }],
+  "why": null
+}
+```
+
+- **Ask the user: is this the same paper?** If they say yes, send its `doi` with `PUT /api/reports/{report}/sources/{source}/doi`. The answer is the source, already checked for a retraction. If Crossref doesn't answer then, `notice` stays `not_checked` and the daily check asks again.
+- `found` has at most 3 papers, best first. Only a paper with the same whole title, first author and year (one year off is fine) is in it. A preprint and the paper in a journal can both be there.
+- `found` empty and `why` `null` means that no paper matched. That doesn't make the reference wrong: many books, theses and reports are not in Crossref. The user can still send a DOI they know.
+- If nobody could look, `why` says so.
+- Only that one reference goes to Crossref, up to 400 characters, never a line of the draft. Ask for one reference at a time, when the user wants it. An answer takes 1 to 5 seconds.
+- A wrong DOI can be changed or taken away until the paper was read.
 
 ## Checking a draft against its papers
 

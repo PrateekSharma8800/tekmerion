@@ -94,6 +94,16 @@ pub(crate) fn make(title: String, draft: Draft) -> Result<NewDraft, Problem> {
     })
 }
 
+/// Whether this title is one of ours, which says what the draft left open, and
+/// not a reference.
+pub(crate) fn is_open(title: &str) -> bool {
+    let ours = |end: &str| title.starts_with("Reference ") && title.ends_with(end);
+    ours(" is not in the list")
+        || ours(" is empty in the list")
+        || title.starts_with("The list has no one reference for \"")
+        || title.starts_with("Two references have the number ")
+}
+
 fn paper(reference: &DraftRef) -> NewSource {
     let n = reference.n;
     let title = if reference.clash {

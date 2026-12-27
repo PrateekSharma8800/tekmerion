@@ -16,7 +16,7 @@ use crate::http::{Fetch, encode};
 /// Keeps under 5 requests a second.
 const GAP: Duration = Duration::from_millis(220);
 /// Crossref allows one search a second. Asking about many papers is a search.
-const SEARCH_GAP: Duration = Duration::from_millis(1_100);
+pub(crate) const SEARCH_GAP: Duration = Duration::from_millis(1_100);
 /// Papers in one search. 50 took as long as 10 did, about 4 seconds.
 pub const MANY: usize = 50;
 /// For fewer than this, one by one is quicker.
@@ -171,7 +171,12 @@ impl Crossref {
     }
 
     /// Waits for its turn, and tries again when Crossref is busy.
-    async fn ask(&self, http: &impl Fetch, url: &str, gap: Duration) -> Result<Vec<u8>, Why> {
+    pub(crate) async fn ask(
+        &self,
+        http: &impl Fetch,
+        url: &str,
+        gap: Duration,
+    ) -> Result<Vec<u8>, Why> {
         let mut next = self.next.lock().await;
         let mut tries = 1;
         loop {
@@ -202,7 +207,7 @@ fn read(body: &[u8]) -> Status {
     read_work(&reply["message"])
 }
 
-fn read_work(work: &Value) -> Status {
+pub(crate) fn read_work(work: &Value) -> Status {
     if !work.is_object() {
         return Status::NotChecked(Why::BadReply);
     }

@@ -27,14 +27,14 @@ use search::{Fetch, MAX_DRAFT_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use server::{Body, Error, Job, News, Result, Store, User, run as blocking};
-use tekmerion_core::{NewDraft, Problem, Report};
+use tekmerion_core::{NewDraft, Problem, Report, Source};
 use tokio::sync::mpsc::Sender;
 
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
 pub use file::{MAX_FILE_MEMORY, READ_FILE, READ_PDF, read_file, read_pdf};
 pub use google::Google;
-pub use jobs::{Adding, Included, Jobs, Setup};
+pub use jobs::{Adding, Included, Jobs, LookedUp, MayBe, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
 
@@ -62,6 +62,14 @@ where
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
         .route("/api/reports/{report}/second", post(second::<T, H>))
         .route("/api/reports/{report}/included", get(included::<T, H>))
+        .route(
+            "/api/reports/{report}/sources/{source}/lookup",
+            get(look_up::<T, H>),
+        )
+        .route(
+            "/api/reports/{report}/sources/{source}/doi",
+            put(set_doi::<T, H>),
+        )
         .route(
             "/api/reports/{report}/sources/{source}/pdf",
             post(add_pdf::<T, H>).layer(DefaultBodyLimit::max(MAX_DRAFT_BYTES + 10_000)),
@@ -175,6 +183,37 @@ where
     H: Fetch + 'static,
 {
     Ok(Json(jobs.included(report).await?))
+}
+
+async fn look_up<T, H>(
+    State(jobs): App<T, H>,
+    Path((report, source)): Path<(String, String)>,
+) -> Result<Json<LookedUp>>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    Ok(Json(jobs.look_up(report, source).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirmed {
+    /// `null` takes a wrong one away. Leaving it out is a mistake, not a `null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    doi: Option<String>,
+}
+
+async fn set_doi<T, H>(
+    State(jobs): App<T, H>,
+    Path((report, source)): Path<(String, String)>,
+    Body(b): Body<Confirmed>,
+) -> Result<Json<Source>>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    Ok(Json(jobs.set_doi(report, source, b.doi).await?))
 }
 
 async fn save_draft<T, H>(
