@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getChanges, getRun, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
+import { getChanges, getRun, linkOf, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
 } from "../../lib/record";
 import { exportText, NOTICE, readReviews, type Entry } from "../../lib/decide";
 import { Dropped, Export, Unsettled } from "./decide";
+import FindPaper from "./find";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -120,12 +121,13 @@ export default function Result({ id }: { id: string }) {
         {report.sources.map((s) => (
           <li key={s.id} className="check-card">
             <div className="check-source-name" data-off={s.crossed_out}>
-              <b>{named(s.id)}</b> {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
+              <b>{named(s.id)}</b> {linkOf(s) ? <a href={linkOf(s)!} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
               <small data-notice={s.notice}>{NOTICE[s.notice]}{s.includes.length > 0 && `. Already counts ${s.includes.map(named).join(" ")}`}</small>
             </div>
             <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => crossOut(id, s.id, !s.crossed_out))}>
               {s.crossed_out ? "Bring back" : "Cross out"}
             </button>
+            {!s.doi && <FindPaper report={id} source={s.id} busy={busy} change={change} />}
           </li>
         ))}
       </ul>
@@ -192,15 +194,22 @@ function LineRow({ row, report, named, busy, change }: {
     <li className="check-card" data-bad={row.bad}>
       <small>Line {row.number}: {STATE[row.state]}</small>
       <p>{line.text} {has.map(named).join(" ")}</p>
+      {/* What was found is said here, before anything is opened. */}
+      {report.sources.filter((s) => has.includes(s.id) && (s.notice === "retracted" || s.notice === "concern")).map((s) => (
+        <p key={s.id} className="check-flag" data-off={s.crossed_out}>
+          {s.notice === "retracted" ? "Retracted paper" : "Paper with an expression of concern"}: {named(s.id)}{s.crossed_out && ", which you crossed out"}
+        </p>
+      ))}
+      {has.length === 0 && <small>No paper is cited for this line.</small>}
       {line.rests_on.length > 0 && <small>Rests on line {line.rests_on.map(number).join(", ")}</small>}
 
       <details>
-        <summary>{has.length ? "Sources and quotes" : "No paper is cited for this line"}</summary>
+        <summary>{has.length ? "Sources and quotes" : "Choose its sources"}</summary>
         {report.sources.filter((s) => has.includes(s.id)).map((s) => {
           const quotes = report.claims.filter((c) => c.source_id === s.id && c.quote && line.claims.includes(c.id));
           return (
             <div key={s.id} className="check-source" data-off={s.crossed_out}>
-              <span>{named(s.id)} {s.title}</span>
+              <span>{named(s.id)} {linkOf(s) ? <a href={linkOf(s)!} target="_blank" rel="noreferrer">{s.title}</a> : s.title}</span>
               <small data-notice={s.notice}>{NOTICE[s.notice]}{s.crossed_out && ", crossed out"}</small>
               {quotes.length ? quotes.map((c) => <blockquote key={c.id}>“{c.quote}”</blockquote>) : <small>No quote saved yet.</small>}
             </div>

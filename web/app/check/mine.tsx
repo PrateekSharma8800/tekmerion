@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { deleteReport, listReports, needsAttention, type Overview } from "../../lib/check";
+import { deleteReport, listReports, type Overview } from "../../lib/check";
 
 // The user's reports, newest first. Deleting takes a second tap, because it is for good.
 export default function Mine() {
@@ -33,7 +33,7 @@ export default function Mine() {
             <a className="check-open" href={`#report=${encodeURIComponent(r.id)}`}>{r.title}</a>
             <small>
               {r.created_at.slice(0, 10)}
-              {r.before && " · new version"} · {needsAttention(r.lines)} need attention · {r.lines.not_checked} not checked
+              {r.before && " · new version"} · {r.attention} need attention · {r.lines.not_checked} not checked
             </small>
             <div className="check-actions">
               <a href={`/tower#report=${encodeURIComponent(r.id)}`}>Open as a tower</a>
