@@ -106,7 +106,8 @@ where
                 let one = one.clone();
                 let save = move |s: Store| {
                     let who = Who::Agent("Daily check");
-                    match s.recheck(&one.report, &one.source, found, who) {
+                    match s.recheck_if_current(&one.report, &one.source, Some(&one.doi), found, who)
+                    {
                         // Deleted while we asked.
                         Err(server::Error::Problem(_)) => Ok(()),
                         done => done,

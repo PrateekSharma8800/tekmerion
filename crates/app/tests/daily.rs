@@ -29,6 +29,7 @@ impl Transport for NoAi {
 /// What Crossref answers for each DOI. Anything else is down.
 #[derive(Clone, Default)]
 struct Crossref {
+    edit: Arc<Mutex<Option<Store>>>,
     says: Arc<Mutex<HashMap<&'static str, &'static str>>>,
     asked: Arc<Mutex<Vec<String>>>,
 }
@@ -42,6 +43,19 @@ impl Crossref {
 impl Fetch for Crossref {
     async fn get(&self, url: &str) -> Result<Page, String> {
         self.asked.lock().unwrap().push(url.to_string());
+        if url.ends_with("%2Fold")
+            && let Some(store) = self.edit.lock().unwrap().take()
+        {
+            let one = store
+                .watched()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.doi == "10.1/old")
+                .unwrap();
+            store
+                .set_doi(&one.report, &one.source, Some("10.1/new".into()), Who::User)
+                .unwrap();
+        }
         let says = self.says.lock().unwrap();
         let found = says
             .iter()
@@ -683,4 +697,81 @@ async fn a_reference_without_a_doi_is_looked_up_and_the_user_confirms_it() {
         (status, &saved["notice"]),
         (StatusCode::OK, &json!("not_checked"))
     );
+}
+
+#[tokio::test]
+async fn draft_mail_omits_both_titles_and_line_text() {
+    let s = Store::in_memory().unwrap();
+    let u = s
+        .sign_up("audit@example.invalid", "a long password")
+        .unwrap();
+    let id = report(&s, &u, Kind::Draft);
+    s.recheck(&id, "s1", Notice::Retracted, Who::Agent("Daily check"))
+        .unwrap();
+    let mail = Box::default();
+    send_letters(&s, &post(&mail)).await.unwrap();
+    let sent = mail.letters.lock().unwrap();
+    let body = &sent[0].1;
+    assert!(body.contains("- Line 2"));
+    assert!(!body.contains("Tutors"));
+    assert!(!body.contains("Paper 0"));
+    assert!(!body.contains("Only one backs this."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_notice_follows_the_doi_that_was_looked_up() {
+    for lookup in ["daily", "manual", "initial"] {
+        let (store, jobs, router, web) = program();
+        let user = store.sign_up("me@test.in", "a long password").unwrap();
+        web.set("10.1/old", "retraction");
+        web.set("10.1/good", "clear");
+        *web.edit.lock().unwrap() = Some(store.clone());
+        let id = if lookup == "initial" {
+            let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+            let body = json!({"title":"Draft","lines":[{"text":"Line","cites":[0,1]}],
+                "references":[{"title":"Old","doi":"10.1/old"},{"title":"Good","doi":"10.1/good"}]});
+            let (_, reply) = send(&router, "POST", "/api/drafts", &cookie, &body.to_string()).await;
+            let id = serde_json::from_str::<Value>(&reply).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            // The second answer is saved after the first.
+            tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                while store.get(&id).unwrap().sources[1].notice == Notice::NotChecked {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap();
+            id
+        } else {
+            let id = store
+                .create_for(&user, Kind::Draft, "Draft", Who::User)
+                .unwrap()
+                .id;
+            store
+                .add_source(
+                    &id,
+                    NewSource {
+                        title: "Paper".into(),
+                        doi: Some("10.1/old".into()),
+                        ..Default::default()
+                    },
+                    Who::User,
+                )
+                .unwrap();
+            if lookup == "daily" {
+                assert!(check_papers(&jobs).await.unwrap());
+            } else {
+                jobs.set_doi(id.clone(), "s1".into(), Some("10.1/old".into()))
+                    .await
+                    .unwrap();
+            }
+            id
+        };
+        let paper = &store.get(&id).unwrap().sources[0];
+        assert_eq!(paper.doi.as_deref(), Some("10.1/new"), "{lookup}");
+        assert_eq!(paper.notice, Notice::NotChecked, "{lookup}");
+        assert!(store.news_for(&user).unwrap().is_empty());
+    }
 }

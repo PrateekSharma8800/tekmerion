@@ -17,6 +17,7 @@ const FEWEST_WORDS: usize = 4;
 pub(crate) struct Added {
     /// The source it was added for.
     pub(crate) source: String,
+    pub(crate) doi: Option<String>,
     pub(crate) text: String,
     /// It ends the way a whole paper does. Only then can it say that something
     /// is not in the paper: a file may hold only the first pages.
@@ -27,6 +28,7 @@ impl Added {
     pub(crate) fn new(source: String, text: &str) -> Self {
         Self {
             source,
+            doi: None,
             text: text.chars().take(MOST).collect(),
             whole: text.lines().any(is_reference_heading),
         }
