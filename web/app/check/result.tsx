@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getChanges, getReport, getStanding, looking, summarize, type Notice, type Changes, type Report, type Row, type Standing, type State } from "../../lib/check";
+import { useCallback, useEffect, useState } from "react";
+import { getChanges, getRun, looking, summarize, type Changes, type Notice, type Row, type State } from "../../lib/check";
+import {
+  crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
+  type Included, type Judged, type Record_, type RecordLine,
+} from "../../lib/record";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -11,59 +15,135 @@ const NOTICE: Record<Notice, string> = {
   concern: "Expression of concern", retracted: "Retracted",
 };
 
+// Changes one thing in the record, then reads the report again.
+type Change = (what: () => Promise<{ ok: boolean; why?: string }>) => Promise<boolean>;
+
 export default function Result({ id }: { id: string }) {
-  const [got, setGot] = useState<{ report: Report; standing: Standing[] } | null>(null);
+  const [got, setGot] = useState<{ report: Record_; standing: Judged[] } | null>(null);
   const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
   const [changes, setChanges] = useState<Changes | null>(null);
+  const [included, setIncluded] = useState<Included | null>(null);
+  const [finding, setFinding] = useState("");
+  const [searching, setSearching] = useState(false);
 
-  // The papers are looked up after the draft is saved: ask again every 2 seconds, for a minute.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let gone = false;
-    const end = Date.now() + 60_000;
-    async function look() {
-      const [report, standing] = await Promise.all([getReport(id), getStanding(id)]);
-      if (gone) return;
-      if (!report.ok) return setWhy(report.why);
-      if (!standing.ok) return setWhy(standing.why);
-      setGot({ report: report.data, standing: standing.data });
-      if (looking(report.data) && Date.now() < end) timer = setTimeout(look, 2000);
-      // What changed since the earlier version. Null when there is none.
-      const since = await getChanges(id);
-      if (!gone && since.ok) setChanges(since.data);
-    }
-    void look();
-    return () => { gone = true; clearTimeout(timer); };
+  const read = useCallback(async () => {
+    const [report, standing] = await Promise.all([readRecord(id), readStanding(id)]);
+    if (!report.ok) return setWhy(report.why);
+    if (!standing.ok) return setWhy(standing.why);
+    setGot({ report: report.data, standing: standing.data });
   }, [id]);
 
-  if (why) return <p className="check-why" role="alert">{why}</p>;
-  if (!got) return <p role="status">Reading the report…</p>;
+  useEffect(() => {
+    void Promise.resolve().then(read);
+    // These two are slower, and the report doesn't wait for them.
+    void getChanges(id).then((since) => since.ok && setChanges(since.data));
+    void readIncluded(id).then((found) => found.ok && setIncluded(found.data));
+  }, [id, read]);
 
-  const { attention, rest, total, unchecked } = summarize(got.report, got.standing);
+  // The papers are looked up after a draft is saved: ask again every 2 seconds, for a minute.
+  const waiting = got !== null && looking(got.report);
+  useEffect(() => {
+    if (!waiting) return;
+    const every = setInterval(() => void read(), 2000);
+    const end = setTimeout(() => clearInterval(every), 60_000);
+    return () => { clearInterval(every); clearTimeout(end); };
+  }, [waiting, read]);
+
+  const change: Change = async (what) => {
+    setBusy(true);
+    setWhy("");
+    const done = await what();
+    if (!done.ok) setWhy(done.why ?? "That didn’t work.");
+    await read();
+    setBusy(false);
+    return done.ok;
+  };
+
+  // The agents look for new proof. What they find is saved as a suggestion.
+  async function findProof() {
+    setSearching(true);
+    setFinding("The agents are looking. This can take a few minutes.");
+    let job = await repair(id);
+    while (job.ok && (job.data.state === "queued" || job.data.state === "working")) {
+      await new Promise((r) => setTimeout(r, 3000));
+      job = await getRun(job.data.id);
+    }
+    setFinding(job.ok ? job.data.message ?? "Done." : job.why);
+    setSearching(false);
+    await read();
+  }
+
+  if (!got) return why ? <p className="check-why" role="alert">{why}</p> : <p role="status">Reading the report…</p>;
+
+  const { report, standing } = got;
+  const { attention, rest, total, unchecked } = summarize(report, standing);
+  const rows = all ? [...attention, ...rest].sort((a, b) => a.number - b.number) : attention;
+  const named = (source: string) => `(${report.sources.findIndex((s) => s.id === source) + 1})`;
+  const includesOf = (source: string) => report.sources.find((s) => s.id === source)?.includes ?? [];
+  const may = included?.suggestions.filter((g) => !includesOf(g.source).includes(g.includes)) ?? [];
 
   return (
     <article className="check-result">
-      <h2>{got.report.title}</h2>
+      <h2>{report.title}</h2>
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <p className="check-card" role="status">
         <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
         {unchecked} of {total} lines were not checked.
       </p>
-      {changes && <Since changes={changes} report={got.report} />}
-      <ul>{attention.map((row) => <LineRow key={row.line.id} row={row} report={got.report} />)}</ul>
-      {rest.length > 0 && (
-        <button type="button" className="check-back" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Hide" : "Show"} the other {rest.length} lines
-        </button>
+      {why && <p className="check-why" role="alert">{why}</p>}
+      {changes && <Since changes={changes} report={report} />}
+
+      <div className="check-tabs" role="group" aria-label="Which lines">
+        {[false, true].map((whole) => (
+          <button key={String(whole)} type="button" aria-pressed={all === whole} onClick={() => setAll(whole)}>
+            {whole ? `Whole report (${total})` : `Needs attention (${attention.length})`}
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 && <p>Nothing here. Open the whole report to read every line.</p>}
+      <ul>{rows.map((row) => <LineRow key={row.line.id} row={row} report={report} named={named} busy={busy} change={change} />)}</ul>
+
+      {attention.some((r) => r.state === "falls") && (
+        <div className="check-card">
+          <button type="button" className="check-back" disabled={searching} onClick={() => void findProof()}>Find new proof for fallen lines</button>
+          {finding && <p role="status">{finding}</p>}
+        </div>
       )}
-      {all && <ul>{rest.map((row) => <LineRow key={row.line.id} row={row} report={got.report} />)}</ul>}
+
+      <h3>Sources</h3>
+      <ul>
+        {report.sources.map((s) => (
+          <li key={s.id} className="check-card">
+            <div className="check-source-name" data-off={s.crossed_out}>
+              <b>{named(s.id)}</b> {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
+              <small data-notice={s.notice}>{NOTICE[s.notice]}{s.includes.length > 0 && `. Already counts ${s.includes.map(named).join(" ")}`}</small>
+            </div>
+            <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => crossOut(id, s.id, !s.crossed_out))}>
+              {s.crossed_out ? "Bring back" : "Cross out"}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {included && (may.length > 0 || included.unchecked.length > 0) && (
+        <div className="check-card">
+          {may.map((g) => (
+            <p key={g.source + g.includes}>
+              {named(g.source)} may already count {named(g.includes)}. Did it?{" "}
+              <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => setIncludes(id, g.source, [...includesOf(g.source), g.includes]))}>Yes, it did</button>
+            </p>
+          ))}
+          {included.unchecked.map((u) => <small key={u.source}>{named(u.source)} could not be checked for this: {u.why}</small>)}
+        </div>
+      )}
     </article>
   );
 }
 
 // What this version changed, compared with the one before it.
-function Since({ changes, report }: { changes: Changes; report: Report }) {
+function Since({ changes, report }: { changes: Changes; report: Record_ }) {
   const number = (id: string) => report.lines.findIndex((l) => l.id === id) + 1;
   const count = changes.lines.length + changes.lines_gone.length + changes.sources_gone.length;
   return (
@@ -83,26 +163,83 @@ function Since({ changes, report }: { changes: Changes; report: Report }) {
   );
 }
 
-// One line, with its quotes and papers one tap away.
-function LineRow({ row, report }: { row: Row; report: Report }) {
+// One line: what it says, what it rests on with the exact quotes, and the new wording if there is one.
+function LineRow({ row, report, named, busy, change }: {
+  row: Row;
+  report: Record_;
+  named: (source: string) => string;
+  busy: boolean;
+  change: Change;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState("");
+  const line = row.line as RecordLine;
+  const has = papersOf(report, line);
+  const number = (id: string) => report.lines.findIndex((l) => l.id === id) + 1;
+  const suggestion = line.suggestion;
+
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(
+    () => setCopied("Copied. Paste it into your draft."),
+    () => setCopied("Couldn’t copy. Select the words above."),
+  );
+
   return (
     <li className="check-card" data-bad={row.bad}>
+      <small>Line {row.number}: {STATE[row.state]}</small>
+      <p>{line.text} {has.map(named).join(" ")}</p>
+      {line.rests_on.length > 0 && <small>Rests on line {line.rests_on.map(number).join(", ")}</small>}
+
       <details>
-        <summary>
-          <small>Line {row.number}: {STATE[row.state]}</small>
-          <span>{row.line.text}</span>
-        </summary>
-        {row.sources.length === 0 && <p>No paper is cited for this line.</p>}
-        {row.sources.map((s) => (
-          <div key={s.id} className="check-source">
-            {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
-            <small data-notice={s.notice}>{NOTICE[s.notice]}</small>
-            {report.claims.filter((c) => c.source_id === s.id && c.quote && row.line.claims.includes(c.id)).map((c) => (
-              <blockquote key={c.id}>“{c.quote}”</blockquote>
-            ))}
-          </div>
-        ))}
+        <summary>{has.length ? "Sources and quotes" : "No paper is cited for this line"}</summary>
+        {report.sources.filter((s) => has.includes(s.id)).map((s) => {
+          const quotes = report.claims.filter((c) => c.source_id === s.id && c.quote && line.claims.includes(c.id));
+          return (
+            <div key={s.id} className="check-source" data-off={s.crossed_out}>
+              <span>{named(s.id)} {s.title}</span>
+              <small data-notice={s.notice}>{NOTICE[s.notice]}{s.crossed_out && ", crossed out"}</small>
+              {quotes.length ? quotes.map((c) => <blockquote key={c.id}>“{c.quote}”</blockquote>) : <small>No quote saved yet.</small>}
+            </div>
+          );
+        })}
+        {editing ? (
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const picked = new FormData(e.currentTarget).getAll("paper").map(String);
+            void change(() => setPapers(report, line, picked)).then((ok) => ok && setEditing(false));
+          }}>
+            <fieldset>
+              <legend>Which papers does this line rest on?</legend>
+              {report.sources.map((s) => (
+                <label key={s.id} className="check-pick">
+                  <input type="checkbox" name="paper" value={s.id} defaultChecked={has.includes(s.id)} />
+                  <span>{named(s.id)} {s.title}</span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="check-actions">
+              <button type="submit" className="check-back" disabled={busy}>Save</button>
+              <button type="button" className="check-back" onClick={() => setEditing(false)}>Cancel</button>
+            </div>
+          </form>
+        ) : (
+          report.sources.length > 0 && <button type="button" className="check-back" onClick={() => setEditing(true)}>Change its sources</button>
+        )}
       </details>
+
+      {suggestion && (
+        <div className="check-source">
+          <b>Suggested new line</b>
+          <p>{suggestion.text}</p>
+          {report.claims.filter((c) => suggestion.claims.includes(c.id)).map((c) => (
+            <blockquote key={c.id}>“{c.quote}” {named(c.source_id)}</blockquote>
+          ))}
+          <div className="check-actions">
+            <button type="button" className="check-back" onClick={() => void copy(suggestion.text)}>Copy new line</button>
+            <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => dropSuggestion(report.id, line.id))}>Keep my line</button>
+          </div>
+          {copied && <small role="status">{copied}</small>}
+        </div>
+      )}
     </li>
   );
 }
