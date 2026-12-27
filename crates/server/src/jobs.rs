@@ -22,6 +22,8 @@ pub enum JobKind {
     Check,
     /// Looks for a second paper for the lines that have only one.
     Second,
+    /// Checks the lines that cite one paper against a PDF the user added.
+    Pdf,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

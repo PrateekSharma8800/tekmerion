@@ -8,6 +8,7 @@ use agents::{
     Error, Models, Run, Second, SecondSearch, State, Team, Tier, Transport, advance, find_proof,
     find_second, plan, publish_for,
 };
+use axum::body::Bytes;
 use search::{Discovery, Fetch, Library, MANY, ReportPaper, Researcher};
 use serde::Serialize;
 use serde_json::Value;
@@ -16,8 +17,9 @@ use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
+use crate::added::{Added, looks_like};
 use crate::alerts::Alerts;
-use crate::check::check;
+use crate::check::{can_add, check, check_added};
 use crate::file::Files;
 use crate::limits::{JOB, Limits, Metered};
 
@@ -26,6 +28,7 @@ use crate::limits::{JOB, Limits, Metered};
 const AT_ONCE: usize = 3;
 const MAX_PARTS: usize = 5;
 const MAX_PART: usize = 500;
+const NOT_KEPT: &str = "the PDF was not kept, so add it again";
 
 pub struct Setup<T, H> {
     pub ai: T,
@@ -74,6 +77,15 @@ pub struct Jobs<T: Transport, H> {
     files: Files,
     slots: Semaphore,
     going: Mutex<HashMap<String, AbortHandle>>,
+    /// The PDFs of the jobs that are going, by the job's id.
+    added: Mutex<HashMap<String, Added>>,
+}
+
+/// What came of a PDF that the user added.
+pub enum Adding {
+    Started(Job),
+    /// It doesn't look like the cited paper. Nothing was sent or saved.
+    NotSure,
 }
 
 impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
@@ -102,6 +114,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             files: Files::new(setup.program),
             slots: Semaphore::new(AT_ONCE),
             going: Mutex::default(),
+            added: Mutex::default(),
         })
     }
 
@@ -198,6 +211,11 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
     pub fn recover(self: &Arc<Self>) -> server::Result<usize> {
         let jobs = self.store.unfinished_jobs()?;
         for job in &jobs {
+            if job.kind == JobKind::Pdf {
+                let why = Some("We restarted, and the PDF was not kept. Add it again.");
+                self.store.set_job(&job.id, JobState::Failed, why)?;
+                continue;
+            }
             self.start(&job.id);
         }
         Ok(jobs.len())
@@ -247,6 +265,46 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         let job = blocking(self.store.clone(), work).await?;
         self.start(&job.id);
         Ok(job)
+    }
+
+    /// Checks the lines that wait for one paper against the user's own PDF of
+    /// it. `sure` means the user says that it is the right paper.
+    pub async fn add_pdf(
+        self: &Arc<Self>,
+        user: User,
+        report: String,
+        source: String,
+        file: Bytes,
+        sure: bool,
+    ) -> server::Result<Adding> {
+        let draft = {
+            let report = report.clone();
+            blocking(self.store.clone(), move |s| s.get(&report)).await?
+        };
+        let no = |why: &str| Err(Problem::Invalid(why.to_string()).into());
+        if draft.kind != Kind::Draft {
+            return no("a PDF can be added only to a draft");
+        }
+        if draft.saved_run.is_some() {
+            return no("a saved run is a copy of the past, so nothing can be added to it");
+        }
+        if !self.private_ai {
+            return no("a private draft can't go to the free AI we use now, \
+                so its lines can't be checked against a PDF yet");
+        }
+        can_add(&draft, &source)?;
+        let text = self.files.read_pdf(&user, file).await?;
+        let cited = draft.sources.iter().find(|s| s.id == source);
+        if !sure && !cited.is_some_and(|cited| looks_like(&text, cited)) {
+            return Ok(Adding::NotSure);
+        }
+        let title = draft.title;
+        let work = move |s: Store| s.start_job(&user, JobKind::Pdf, &title, Some(&report));
+        let job = blocking(self.store.clone(), work).await?;
+        self.added()
+            .insert(job.id.clone(), Added::new(source, &text));
+        self.start(&job.id);
+        Ok(Adding::Started(job))
     }
 
     /// Looks for a second paper for the lines that have only one.
@@ -322,6 +380,9 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         }
         if job.state == JobState::Done {
             return Err(Problem::Invalid("this run is done".to_string()).into());
+        }
+        if job.kind == JobKind::Pdf && !matches!(job.state, JobState::Queued | JobState::Working) {
+            return Err(Problem::Invalid(NOT_KEPT.to_string()).into());
         }
         self.queue(user, id).await
     }
@@ -466,6 +527,18 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             return Ok((JobState::Done, None));
         }
 
+        if let (JobKind::Pdf, Some(report)) = (job.kind, &job.report) {
+            let Some(added) = self.added().remove(id) else {
+                return Err(Error::Api(NOT_KEPT.into()));
+            };
+            let (models, web) = (&self.team.models, self.team.search.web());
+            let say = check_added(models, &self.library, web, &self.store, report, &added).await?;
+            self.store
+                .finish_job(id, report, Some(&say))
+                .map_err(store)?;
+            return Ok((JobState::Done, None));
+        }
+
         if let (JobKind::Second, Some(report)) = (job.kind, &job.report) {
             let (models, search) = (&self.team.models, &self.team.search);
             let before = self
@@ -514,6 +587,10 @@ impl<T: Transport, H> Jobs<T, H> {
     fn going(&self) -> std::sync::MutexGuard<'_, HashMap<String, AbortHandle>> {
         self.going.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    fn added(&self) -> std::sync::MutexGuard<'_, HashMap<String, Added>> {
+        self.added.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// Takes a job off the list when its task ends, and marks it as failed if the
@@ -527,6 +604,7 @@ struct Watch<'a, T: Transport, H> {
 impl<T: Transport, H> Drop for Watch<'_, T, H> {
     fn drop(&mut self) {
         self.jobs.going().remove(self.id);
+        self.jobs.added().remove(self.id);
         // Not ended and no panic means the user deleted it.
         if self.ended || !std::thread::panicking() {
             return;

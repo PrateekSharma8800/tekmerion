@@ -5,7 +5,7 @@ const MIN_WORDS: usize = 5;
 
 /// Evens out what PDFs change: line breaks, split words, ligatures and curly marks.
 /// Letters, case and punctuation stay as they are.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

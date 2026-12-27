@@ -1,5 +1,6 @@
 //! Checks a saved draft against the papers it cites, and writes what was found
 //! into the same report. What the user crossed out or changed stays.
+//! A paper we couldn't open can be checked against a PDF that the user adds.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -9,8 +10,10 @@ use agents::{
     same_papers,
 };
 use search::{Fetch, Library, Text};
-use server::{Checked, JobState, Store};
-use tekmerion_core::{Claim, LinkedBy as Linked, Notice, Report, Verdict};
+use server::{Checked, JobState, Store, Who};
+use tekmerion_core::{Claim, LinkedBy as Linked, Notice, Problem, Report, Verdict};
+
+use crate::added::Added;
 
 /// Saved after so many papers, so a limit or a restart loses little.
 const AT_ONCE: usize = 5;
@@ -26,6 +29,8 @@ struct Waiting {
 struct Shelf<'a, H> {
     library: &'a Library,
     http: &'a H,
+    /// The user's own copy. Then nothing is asked from the libraries.
+    added: Option<&'a Added>,
     whole: Mutex<HashSet<String>>,
 }
 
@@ -35,13 +40,19 @@ fn key(paper: &Reference) -> String {
 
 impl<H: Fetch> Papers for Shelf<'_, H> {
     async fn open(&self, paper: &Reference) -> Result<String, String> {
-        let (doi, url) = (paper.doi.as_deref(), paper.url.as_deref());
-        let opened = self.library.open(self.http, doi, url).await?;
-        if opened.whole {
+        let (text, whole) = match self.added {
+            Some(added) => (added.text.clone(), added.whole),
+            None => {
+                let (doi, url) = (paper.doi.as_deref(), paper.url.as_deref());
+                let opened = self.library.open(self.http, doi, url).await?;
+                (opened.text, opened.whole)
+            }
+        };
+        if whole {
             let mut whole = self.whole.lock().unwrap_or_else(|e| e.into_inner());
             whole.insert(key(paper));
         }
-        Ok(opened.text)
+        Ok(text)
     }
 
     /// Looked up when the draft was saved, and again every day.
@@ -75,7 +86,7 @@ pub(crate) async fn check<T: Transport, H: Fetch>(
         store
             .set_job(job, JobState::Working, Some(&say))
             .map_err(failed)?;
-        let found = read(models, library, http, &draft, &waiting, some).await?;
+        let found = read(models, library, http, None, &draft, &waiting, some).await?;
         store.save_check(report, &found).map_err(failed)?;
     }
 
@@ -93,6 +104,80 @@ pub(crate) async fn check<T: Transport, H: Fetch>(
         Err(e) => return Err(e),
     };
     Ok(summary(&store.get(report).map_err(failed)?, linked))
+}
+
+/// Whether a PDF of this paper would settle anything.
+pub(crate) fn can_add(draft: &Report, source: &str) -> Result<(), Problem> {
+    let at = draft.sources.iter().position(|s| s.id == source);
+    let at = at.ok_or_else(|| Problem::NotFound(format!("source {source}")))?;
+    let no = |why: &str| Err(Problem::Invalid(why.into()));
+    if draft.sources[at].crossed_out {
+        return no("this paper is crossed out, so its PDF would change nothing");
+    }
+    match waiting(draft).iter().any(|w| w.source == at) {
+        true => Ok(()),
+        false => no("no line still waits for this paper"),
+    }
+}
+
+/// Checks the lines that wait for one paper against the PDF that the user
+/// added, and nothing else. Answers with what to tell the user.
+pub(crate) async fn check_added<T: Transport, H: Fetch>(
+    models: &Models<T>,
+    library: &Library,
+    http: &H,
+    store: &Store,
+    report: &str,
+    added: &Added,
+) -> Result<String, Error> {
+    let failed = |e: server::Error| Error::Store(e.to_string());
+    let draft = store.get(report).map_err(failed)?;
+    let at = draft.sources.iter().position(|s| s.id == added.source);
+    let mut waiting = waiting(&draft);
+    waiting.retain(|w| Some(w.source) == at);
+    let (Some(at), false) = (at, waiting.is_empty()) else {
+        // The user did something else with it meanwhile.
+        return Ok("No line still waits for this paper.".into());
+    };
+    let found = read(models, library, http, Some(added), &draft, &waiting, &[at]).await?;
+    // Nobody can look this file up again, so the log must say where the words
+    // are from.
+    let note = format!(
+        "Added a PDF of {}. What comes next about this paper was checked against that file",
+        added.source
+    );
+    store.note(report, Who::User, &note).map_err(failed)?;
+    store.save_check(report, &found).map_err(failed)?;
+
+    let lines = |which: fn(&Checked) -> bool| {
+        let of = waiting.iter().filter(|w| {
+            let mut found = found.iter().filter(|f| f.claim == w.claim);
+            found.any(which)
+        });
+        of.map(|w| draft.lines[w.line].id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut say = Vec::new();
+    for (lines, what) in [
+        (
+            lines(|f| f.verdict == Some(Verdict::Supported)),
+            "The PDF backs",
+        ),
+        (
+            lines(|f| f.verdict == Some(Verdict::NotSupported)),
+            "The PDF doesn't back",
+        ),
+        (
+            lines(|f| !matches!(f.verdict, Some(Verdict::Supported | Verdict::NotSupported))),
+            "Still couldn't check",
+        ),
+    ] {
+        if !lines.is_empty() {
+            say.push(format!("{what} {lines}."));
+        }
+    }
+    Ok(say.join(" "))
 }
 
 /// The citations that still need words from their paper. One that the paper
@@ -132,6 +217,7 @@ async fn read<T: Transport, H: Fetch>(
     models: &Models<T>,
     library: &Library,
     http: &H,
+    added: Option<&Added>,
     draft: &Report,
     waiting: &[Waiting],
     papers: &[usize],
@@ -167,6 +253,7 @@ async fn read<T: Transport, H: Fetch>(
     let shelf = Shelf {
         library,
         http,
+        added,
         whole: Mutex::default(),
     };
     // On paper of its own, because the draft is in the record already.
