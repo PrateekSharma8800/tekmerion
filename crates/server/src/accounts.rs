@@ -24,6 +24,9 @@ use crate::{AppState, Body, Result, run};
 
 const COOKIE: &str = "tekmerion_session";
 const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// How soon after signing in someone without a password can delete the account
+/// or set a password.
+const JUST_NOW: i64 = 10 * 60;
 const MAX_EMAIL: usize = 254;
 const MIN_PASSWORD: usize = 10;
 const MAX_PASSWORD: usize = 200;
@@ -77,7 +80,7 @@ impl Store {
     pub fn check_password(&self, email: &str, password: &str) -> Result<Option<User>> {
         // As slow for an unknown email as for a known one, so the time it takes
         // doesn't show who has an account.
-        static NOBODY: LazyLock<Option<String>> = LazyLock::new(|| hash("nobody").ok());
+        static NOBODY: LazyLock<Option<String>> = LazyLock::new(|| hash(&secret_key().ok()?).ok());
 
         let email = email.trim().to_lowercase();
         let found: Option<(String, String)> = self
@@ -88,6 +91,8 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        // Someone who only signs in with Google has no password.
+        let found = found.filter(|(_, hash)| !hash.is_empty());
         let saved = found.as_ref().map(|(_, hash)| hash).or(NOBODY.as_ref());
         let right = saved
             .and_then(|hash| PasswordHash::new(hash).ok())
@@ -97,6 +102,76 @@ impl Store {
                     .is_ok()
             });
         Ok(found.filter(|_| right).map(|(id, _)| User { id, email }))
+    }
+
+    /// The user with this Google id, or a new one. `None` if someone has an
+    /// account with this email and a password. We never checked that the email
+    /// is theirs, so the two are not joined.
+    pub fn google_user(&self, google: &str, email: &str) -> Result<Option<User>> {
+        let email = tidy_email(email)?;
+        self.write(|tx| {
+            let known = tx
+                .query_row(
+                    "SELECT id, email FROM users WHERE google = ?1",
+                    [google],
+                    |r| {
+                        Ok(User {
+                            id: r.get(0)?,
+                            email: r.get(1)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if known.is_some() {
+                return Ok(known);
+            }
+            let (taken, new): (bool, u32) = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE email = ?1),
+                    (SELECT count(*) FROM users
+                     WHERE unixepoch(created_at) > unixepoch() - ?2)",
+                params![email, NEW_AGAIN_AFTER.as_secs() as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if taken {
+                return Ok(None);
+            }
+            if new >= MAX_NEW {
+                return Err(Error::TooManyAccounts);
+            }
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO users (id, email, password, google, created_at)
+                 VALUES (?1, ?2, '', ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                params![id, email, google],
+            )?;
+            Ok(Some(User { id, email }))
+        })
+    }
+
+    pub fn has_password(&self, user: &User) -> Result<bool> {
+        let sql = "SELECT password <> '' FROM users WHERE id = ?1";
+        let has = self.db().query_row(sql, [&user.id], |r| r.get(0));
+        Ok(has.optional()?.unwrap_or(false))
+    }
+
+    /// Makes sure that it is really them: by the password, or without one by
+    /// having signed in just now.
+    fn prove(&self, user: &User, password: &str, session: Option<&str>) -> Result<()> {
+        if self.has_password(user)? {
+            let right = self.check_password(&user.email, password)?;
+            return right.map(|_| ()).ok_or(Error::WrongPassword);
+        }
+        let now: bool = self.db().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE secret = ?1 AND user_id = ?2
+                AND expires_at > unixepoch() + ?3)",
+            params![
+                hex(&Sha256::digest(session.unwrap_or_default())),
+                user.id,
+                SESSION_SECONDS - JUST_NOW
+            ],
+            |r| r.get(0),
+        )?;
+        now.then_some(()).ok_or(Error::SignInAgain)
     }
 
     /// Returns the secret for the cookie. Only its hash is saved, so the file
@@ -244,7 +319,7 @@ fn set_password(tx: &Connection, user: &str, hash: &str) -> Result<()> {
 }
 
 /// Too long to guess.
-pub(crate) fn secret_key() -> Result<String> {
+pub fn secret_key() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| Error::Database(e.to_string()))?;
     Ok(hex(&bytes))
@@ -350,7 +425,7 @@ pub(crate) async fn sign_up(
         Ok((user, secret))
     };
     let (user, secret) = run(app.store, work).await?;
-    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    let cookie = session(&secret, app.https);
     Ok((StatusCode::CREATED, cookie, Json(user)).into_response())
 }
 
@@ -373,24 +448,40 @@ pub(crate) async fn sign_in(
     };
     let (user, secret) = run(app.store, work).await?;
     app.guard.forget(&email);
-    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    let cookie = session(&secret, app.https);
     Ok((cookie, Json(user)).into_response())
 }
 
-pub(crate) async fn who_am_i(Extension(user): Extension<User>) -> Json<User> {
-    Json(user)
+#[derive(Serialize)]
+pub(crate) struct Me {
+    #[serde(flatten)]
+    user: User,
+    /// `false` for someone who only signs in with Google.
+    has_password: bool,
+}
+
+pub(crate) async fn who_am_i(
+    State(store): State<Store>,
+    Extension(user): Extension<User>,
+) -> Result<Json<Me>> {
+    let work = move |s: Store| {
+        let has_password = s.has_password(&user)?;
+        Ok(Me { user, has_password })
+    };
+    Ok(Json(run(store, work).await?))
 }
 
 pub(crate) async fn sign_out(State(app): State<AppState>, headers: HeaderMap) -> Result<Response> {
     if let Some(secret) = secret(&headers) {
         run(app.store, move |s| s.end_session(&secret)).await?;
     }
-    Ok((StatusCode::NO_CONTENT, cookie("", 0, app.https)).into_response())
+    Ok((StatusCode::NO_CONTENT, session("", app.https)).into_response())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Goodbye {
+    #[serde(default)]
     password: String,
 }
 
@@ -398,6 +489,7 @@ pub(crate) struct Goodbye {
 pub(crate) async fn delete_account(
     State(app): State<AppState>,
     Extension(user): Extension<User>,
+    headers: HeaderMap,
     Body(sure): Body<Goodbye>,
 ) -> Result<Response> {
     if sure.password.chars().count() > MAX_PASSWORD {
@@ -407,18 +499,18 @@ pub(crate) async fn delete_account(
     let _turn = app.guard.hashes.acquire().await;
     let email = user.email.clone();
     run(app.store, move |s| {
-        s.check_password(&user.email, &sure.password)?
-            .ok_or(Error::WrongPassword)?;
+        s.prove(&user, &sure.password, secret(&headers).as_deref())?;
         s.delete_account(&user)
     })
     .await?;
     app.guard.forget(&email);
-    Ok((StatusCode::NO_CONTENT, cookie("", 0, app.https)).into_response())
+    Ok((StatusCode::NO_CONTENT, session("", app.https)).into_response())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Change {
+    #[serde(default)]
     password: String,
     new_password: String,
 }
@@ -427,6 +519,7 @@ pub(crate) struct Change {
 pub(crate) async fn change_password(
     State(app): State<AppState>,
     Extension(user): Extension<User>,
+    headers: HeaderMap,
     Body(change): Body<Change>,
 ) -> Result<Response> {
     if change.password.chars().count() > MAX_PASSWORD {
@@ -436,14 +529,13 @@ pub(crate) async fn change_password(
     let _turn = app.guard.hashes.acquire().await;
     let email = user.email.clone();
     let work = move |s: Store| {
-        s.check_password(&user.email, &change.password)?
-            .ok_or(Error::WrongPassword)?;
+        s.prove(&user, &change.password, secret(&headers).as_deref())?;
         s.change_password(&user, &change.new_password)?;
         s.start_session(&user)
     };
     let secret = run(app.store, work).await?;
     app.guard.forget(&email);
-    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    let cookie = session(&secret, app.https);
     Ok((StatusCode::NO_CONTENT, cookie).into_response())
 }
 
@@ -467,7 +559,7 @@ pub(crate) async fn reset_password(
     };
     let (user, secret) = run(app.store, work).await?;
     app.guard.forget(&user.email);
-    let cookie = cookie(&secret, SESSION_SECONDS, app.https);
+    let cookie = session(&secret, app.https);
     Ok((cookie, Json(user)).into_response())
 }
 
@@ -499,20 +591,37 @@ pub(crate) async fn signed_in(
 }
 
 fn secret(headers: &HeaderMap) -> Option<String> {
+    cookie_in(headers, COOKIE)
+}
+
+/// What the browser sent in this cookie.
+pub fn cookie_in(headers: &HeaderMap, which: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE)
+        .find(|(name, _)| *name == which)
         .map(|(_, secret)| secret.to_string())
 }
 
 /// Scripts can't read it, and other sites can't send it with a change.
-fn cookie(secret: &str, seconds: i64, https: bool) -> [(header::HeaderName, String); 1] {
+pub fn cookie(name: &str, value: &str, seconds: i64, https: bool) -> String {
     let secure = if https { "; Secure" } else { "" };
-    let value =
-        format!("{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}");
-    [(header::SET_COOKIE, value)]
+    format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}")
+}
+
+/// Signs the browser in, or out if `secret` is empty.
+pub fn session_cookie(secret: &str, https: bool) -> String {
+    let seconds = if secret.is_empty() {
+        0
+    } else {
+        SESSION_SECONDS
+    };
+    cookie(COOKIE, secret, seconds, https)
+}
+
+fn session(secret: &str, https: bool) -> [(header::HeaderName, String); 1] {
+    [(header::SET_COOKIE, session_cookie(secret, https))]
 }

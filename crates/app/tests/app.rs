@@ -173,7 +173,7 @@ fn open(file: &Path, mood: Mood, limits: Limits) -> Program {
     };
     let jobs = Jobs::new(store.clone(), runs, setup);
     Program {
-        router: router(store.clone(), false, jobs.clone(), None),
+        router: router(store.clone(), false, jobs.clone(), None, None),
         store,
         jobs,
         asked,

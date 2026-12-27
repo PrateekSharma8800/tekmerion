@@ -139,7 +139,7 @@ fn open(file: &Path, private_ai: bool, budget: i64) -> Program {
     };
     let jobs = Jobs::new(store.clone(), agents::Store::open(file).unwrap(), setup);
     Program {
-        router: router(store.clone(), false, jobs.clone(), None),
+        router: router(store.clone(), false, jobs.clone(), None, None),
         store,
         jobs,
         ai,

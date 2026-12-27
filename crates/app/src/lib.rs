@@ -7,6 +7,7 @@ mod check;
 mod daily;
 mod draft;
 mod file;
+mod google;
 mod jobs;
 mod limits;
 mod mail;
@@ -32,17 +33,20 @@ use tokio::sync::mpsc::Sender;
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
 pub use file::{MAX_FILE_MEMORY, READ_FILE, READ_PDF, read_file, read_pdf};
+pub use google::Google;
 pub use jobs::{Adding, Included, Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
 
 /// `resets` takes the emails of people who forgot their password, for
-/// [`send_resets`]. `None` if no mail server is set up.
+/// [`send_resets`]. `None` if no mail server is set up. `google` is `None` if
+/// signing in with Google is not set up.
 pub fn router<T, H>(
     store: Store,
     https: bool,
     jobs: Arc<Jobs<T, H>>,
     resets: Option<Sender<String>>,
+    google: Option<Arc<Google>>,
 ) -> Router
 where
     T: Transport + 'static,
@@ -84,7 +88,8 @@ where
             Router::new()
                 .route("/api/account/forgot", post(forgot))
                 .with_state(resets),
-        );
+        )
+        .merge(google::routes(store.clone(), https, google));
     server::app_with(store, https, more).merge(open)
 }
 

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use agents::{Http, Keys, Tier, setting};
 use app::{
-    Alerts, Jobs, Limits, MAX_FILE_MEMORY, Post, READ_FILE, READ_PDF, Setup, Smtp, back_up_daily,
-    check_papers_daily, read_file, read_pdf, router, send_resets,
+    Alerts, Google, Jobs, Limits, MAX_FILE_MEMORY, Post, READ_FILE, READ_PDF, Setup, Smtp,
+    back_up_daily, check_papers_daily, read_file, read_pdf, router, send_resets,
 };
 use search::Web;
 use server::{Store, restore};
@@ -115,7 +115,20 @@ async fn main() -> Result<(), Failed> {
     });
     tokio::spawn(check_papers_daily(jobs.clone(), post, alerts.clone()));
 
-    let backend = axum::serve(listener, router(store, https, jobs, resets))
+    let google = match (
+        setting("TEKMERION_GOOGLE_ID"),
+        setting("TEKMERION_GOOGLE_SECRET"),
+    ) {
+        (Some(id), Some(secret)) => {
+            let site =
+                setting("TEKMERION_URL").ok_or("TEKMERION_GOOGLE_ID also needs TEKMERION_URL")?;
+            Some(Arc::new(Google::new(id, secret, &site)?))
+        }
+        (None, None) => None,
+        _ => return Err("TEKMERION_GOOGLE_ID and TEKMERION_GOOGLE_SECRET go together".into()),
+    };
+
+    let backend = axum::serve(listener, router(store, https, jobs, resets, google))
         .with_graceful_shutdown(asked_to_stop());
     if !web {
         return Ok(backend.await?);

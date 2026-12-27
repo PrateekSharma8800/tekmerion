@@ -177,6 +177,7 @@ To change the settings, sign in with `npx @railway/cli login` and link the proje
 | `RAILWAY_RUN_UID` | `0`. Railway's disks belong to root |
 | `TEKMERION_DB_MB` | How big the database may get. Seven backups are on the same disk, so use a tenth of it: `50` for 500 MB |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENALEX_API_KEY` | From `.env`. Set them on the host, never in the repo |
+| `TEKMERION_GOOGLE_ID`, `TEKMERION_GOOGLE_SECRET`, `TEKMERION_URL` | For signing in with Google. `crates/server/README.md` says how to get them |
 
 The website finds the backend through `TEKMERION_BACKEND`, set on Vercel, such as `https://example.up.railway.app`. It is read when the website is built, so build it again after a change.
 

@@ -66,6 +66,7 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "axum",
+ "base64",
  "cap",
  "http-body-util",
  "lettre",
@@ -75,6 +76,7 @@ dependencies = [
  "serde",
  "serde_json",
  "server",
+ "sha2 0.11.3",
  "tekmerion-core",
  "tokio",
  "tower",
@@ -1594,6 +1596,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
