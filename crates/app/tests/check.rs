@@ -279,7 +279,11 @@ async fn each_line_is_checked_against_its_papers() {
     let (_, job) = send(&p, &cookie, "POST", &path, Value::Null).await;
     let job = ended(&p, &cookie, &job).await;
     assert_eq!(job["message"], "Couldn't check 1 of 3 citations.");
-    let web = p.web.lock().unwrap().join(" ");
+    // The retraction lookup from when the draft was saved may still be asking
+    // Crossref. Only the papers that were opened count here.
+    let mut web = p.web.lock().unwrap().clone();
+    web.retain(|url| !url.contains("api.crossref.org"));
+    let web = web.join(" ");
     assert!(
         web.contains("part") && !web.contains("2Fopen") && !web.contains("closed"),
         "{web}"
