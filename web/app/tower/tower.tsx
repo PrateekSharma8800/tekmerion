@@ -133,7 +133,7 @@ function Result({ tower, sample, heading, out, found, asking, onToggle, onReset 
       </p>
       {bad.length > 0 && <p className="tower-bad"><Icon name="warn" />{and(bad.map((p) => named(p.id)))} {bad.length > 1 ? "were" : "was"} retracted, says Crossref.</p>}
 
-      <Stage tower={tower} out={out} status={status} weak={weak.ids} onToggle={onToggle} />
+      <Stage tower={tower} places={stack(tower, out)} out={out} status={status} weak={weak.ids} onToggle={onToggle} />
 
       <div className="tower-now">
         <p role="status">
@@ -192,8 +192,9 @@ function Result({ tower, sample, heading, out, found, asking, onToggle, onReset 
 
 const TALLEST = 300;
 
-function Stage({ tower, out, status, weak, onToggle }: {
+export function Stage({ tower, places, out, status, weak, onToggle }: {
   tower: Built;
+  places: ReadonlyMap<number, { state: string; on: number; at: number }>;
   out: ReadonlySet<number>;
   status: (Found | undefined)[];
   weak: number[];
@@ -209,7 +210,7 @@ function Stage({ tower, out, status, weak, onToggle }: {
   return (
     <div className="tower-scroll" tabIndex={0} role="group" aria-label="The tower. Papers are at the bottom, lines on top.">
       <div className="tower-stage" style={{ width: `calc(var(--step) * ${papers.length} - var(--gap))`, height: floor + 246 }}>
-        {[...stack(tower, out)].map(([id, now]) => {
+        {[...places].map(([id, now]) => {
           const falls = now.state === "falls", turn = ((id * 37) % 11) - 5;
           const style = {
             height: high - 3, fontSize: Math.max(9, Math.min(13, high * 0.45)),

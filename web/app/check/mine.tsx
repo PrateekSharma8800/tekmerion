@@ -36,6 +36,7 @@ export default function Mine() {
               {r.before && " · new version"} · {needsAttention(r.lines)} need attention · {r.lines.not_checked} not checked
             </small>
             <div className="check-actions">
+              <a href={`/tower#report=${encodeURIComponent(r.id)}`}>Open as a tower</a>
               {r.kind === "draft" && <a href={`#new=${encodeURIComponent(r.id)}`}>Add a new version</a>}
               {asked === r.id ? (
                 <>
