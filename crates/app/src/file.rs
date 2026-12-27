@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use search::{MAX_DRAFT_BYTES, read_docx_draft, read_pdf_draft};
+use search::{MAX_DRAFT_BYTES, read_docx_draft, read_pdf_draft, read_pdf_text};
 use server::User;
 use tekmerion_core::{NewDraft, Problem};
 use tokio::io::AsyncWriteExt;
@@ -18,8 +18,10 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-/// The option that makes the program read one file and stop.
+/// The option that makes the program read one draft file and stop.
 pub const READ_FILE: &str = "--read-file";
+/// The option that makes the program extract plain text from one PDF and stop.
+pub const READ_PDF: &str = "--read-pdf";
 /// What reading one file may use.
 pub const MAX_FILE_MEMORY: usize = 300 * 1024 * 1024;
 const MAX_TIME: Duration = Duration::from_secs(20);
@@ -45,6 +47,15 @@ pub fn read_file(from: impl Read, mut to: impl Write) -> io::Result<()> {
     to.write_all(&serde_json::to_vec(&draft)?)
 }
 
+/// Runs in the new process: a PDF goes in, plain text or the reason why not comes out.
+pub fn read_pdf(from: impl Read, mut to: impl Write) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    from.take(MAX_DRAFT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let text = read_pdf_text(&bytes);
+    to.write_all(&serde_json::to_vec(&text)?)
+}
+
 pub(crate) struct Files {
     program: PathBuf,
     slots: Semaphore,
@@ -62,6 +73,24 @@ impl Files {
     }
 
     pub(crate) async fn read(&self, user: &User, file: Bytes) -> Result<NewDraft, Problem> {
+        let out = self.run_isolated(user, READ_FILE, &file).await?;
+        let read: Result<NewDraft, String> = serde_json::from_slice(&out).map_err(|_| {
+            Problem::Invalid(
+                "this file could not be read. Paste the text instead, or try one chapter at a time"
+                    .into(),
+            )
+        })?;
+        read.map_err(Problem::Invalid)
+    }
+
+    pub(crate) async fn read_pdf(&self, user: &User, file: Bytes) -> Result<String, Problem> {
+        let out = self.run_isolated(user, READ_PDF, &file).await?;
+        let read: Result<String, String> = serde_json::from_slice(&out)
+            .map_err(|_| Problem::Invalid("this PDF could not be read".into()))?;
+        read.map_err(Problem::Invalid)
+    }
+
+    async fn run_isolated(&self, user: &User, flag: &str, file: &[u8]) -> Result<Vec<u8>, Problem> {
         let _turn = Turn::take(&self.busy, &user.id).ok_or_else(|| {
             Problem::Invalid("another file of yours is still being read. Try again soon".into())
         })?;
@@ -71,21 +100,17 @@ impl Files {
                 "{why}. Paste the text instead, or try one chapter at a time"
             ))
         };
-        let read = timeout(MAX_TIME, self.start(&file)).await;
+        let read = timeout(MAX_TIME, self.start(flag, file)).await;
         let read = read.map_err(|_| failed("this file takes too long to read"))?;
-        let read = read.map_err(|e| {
+        read.map_err(|e| {
             eprintln!("cannot start the program that reads files: {e}");
             failed("this file could not be read")
-        })?;
-        // Nothing came back: it crashed, or ran out of memory.
-        let read: Result<NewDraft, String> =
-            serde_json::from_slice(&read).map_err(|_| failed("this file could not be read"))?;
-        read.map_err(Problem::Invalid)
+        })
     }
 
-    async fn start(&self, file: &[u8]) -> io::Result<Vec<u8>> {
+    async fn start(&self, flag: &str, file: &[u8]) -> io::Result<Vec<u8>> {
         let mut child = Command::new(&self.program)
-            .arg(READ_FILE)
+            .arg(flag)
             // It has no use for our keys.
             .env_clear()
             .stdin(Stdio::piped())
