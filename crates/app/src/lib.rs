@@ -52,10 +52,6 @@ where
         .route("/api/runs/{run}/search-again", post(search_again::<T, H>))
         .route("/api/reports/{report}/repairs", post(repair::<T, H>))
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
-        .route(
-            "/api/reports/{report}/lines/{line}/pdf",
-            post(add_line_pdf::<T, H>).layer(DefaultBodyLimit::max(MAX_DRAFT_BYTES + 10_000)),
-        )
         .route("/api/reports/{report}/second", post(second::<T, H>))
         .route("/api/reports/{report}/included", get(included::<T, H>))
         .route("/api/drafts", post(save_draft::<T, H>))
@@ -208,40 +204,6 @@ where
     Ok((
         StatusCode::CREATED,
         Json(jobs.save_draft(me, read.await?).await?),
-    ))
-}
-
-async fn add_line_pdf<T, H>(
-    State(jobs): App<T, H>,
-    Extension(me): Me,
-    Path((report, line)): Path<(String, String)>,
-    mut form: Multipart,
-) -> Result<Json<Report>>
-where
-    T: Transport + 'static,
-    H: Fetch + 'static,
-{
-    let too_large = || Problem::Invalid("the file is larger than 10 MB".into());
-    let bad = |e: MultipartError| {
-        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            return too_large();
-        }
-        Problem::Invalid("the form could not be read".into())
-    };
-    let (mut source, mut file) = (None, None);
-    while let Some(field) = form.next_field().await.map_err(bad)? {
-        match field.name() {
-            Some("source") => source = Some(field.text().await.map_err(bad)?),
-            Some("file") => file = Some(field.bytes().await.map_err(bad)?),
-            other => {
-                let why = format!("the form has a field we don't know: {other:?}");
-                return Err(Problem::Invalid(why).into());
-            }
-        }
-    }
-    let bytes = file.ok_or_else(|| Problem::Invalid("choose a PDF file to add".into()))?;
-    Ok(Json(
-        jobs.add_line_pdf(me, report, line, source, bytes).await?,
     ))
 }
 

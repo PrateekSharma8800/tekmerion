@@ -113,44 +113,6 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         &self.files
     }
 
-    /// Checks one "couldn't check" line on its own using a PDF supplied by the
-    /// user, scoped strictly to that user's report.
-    pub async fn add_line_pdf(
-        &self,
-        user: User,
-        report: String,
-        line: String,
-        source: Option<String>,
-        file: axum::body::Bytes,
-    ) -> server::Result<Report> {
-        if !self.private_ai {
-            return Err(Problem::Invalid(
-                "a private draft can't go to the free AI we use now".into(),
-            )
-            .into());
-        }
-        {
-            let (report, user) = (report.clone(), user.clone());
-            blocking(self.store.clone(), move |s| {
-                if !s.owns(&user, &report)? {
-                    return Err(Problem::NotFound(format!("report {report}")).into());
-                }
-                Ok(())
-            })
-            .await?;
-        }
-        let pdf_text = self.files.read_pdf(&user, file).await?;
-        crate::check::check_line_pdf(
-            &self.team.models,
-            &self.store,
-            &report,
-            &line,
-            source.as_deref(),
-            pdf_text,
-        )
-        .await
-    }
-
     /// Asks Crossref about these papers, and answers in the same order. Up to
     /// [`MANY`] of them take one request.
     pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {

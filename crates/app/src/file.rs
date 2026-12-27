@@ -83,6 +83,7 @@ impl Files {
         read.map_err(Problem::Invalid)
     }
 
+    #[expect(dead_code)]
     pub(crate) async fn read_pdf(&self, user: &User, file: Bytes) -> Result<String, Problem> {
         let out = self.run_isolated(user, READ_PDF, &file).await?;
         let read: Result<String, String> = serde_json::from_slice(&out)
@@ -96,15 +97,29 @@ impl Files {
         })?;
         let _slot = self.slots.acquire().await;
         let failed = |why: &str| {
-            Problem::Invalid(format!(
-                "{why}. Paste the text instead, or try one chapter at a time"
-            ))
+            if flag == READ_PDF {
+                Problem::Invalid(why.to_string())
+            } else {
+                Problem::Invalid(format!(
+                    "{why}. Paste the text instead, or try one chapter at a time"
+                ))
+            }
+        };
+        let timeout_msg = if flag == READ_PDF {
+            "this PDF takes too long to read"
+        } else {
+            "this file takes too long to read"
+        };
+        let err_msg = if flag == READ_PDF {
+            "this PDF could not be read"
+        } else {
+            "this file could not be read"
         };
         let read = timeout(MAX_TIME, self.start(flag, file)).await;
-        let read = read.map_err(|_| failed("this file takes too long to read"))?;
+        let read = read.map_err(|_| failed(timeout_msg))?;
         read.map_err(|e| {
             eprintln!("cannot start the program that reads files: {e}");
-            failed("this file could not be read")
+            failed(err_msg)
         })
     }
 
