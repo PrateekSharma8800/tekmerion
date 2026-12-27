@@ -1,0 +1,20 @@
+/* The book on the homepage. --w is the width of one page, and all else follows it. The room above is for
+   a turning page, which rises as it comes towards the reader. */
+.book { --w: 120px; --h: calc(var(--w) * 1.25); position: relative; flex: none; width: calc(var(--w) * 2); height: var(--h); margin: calc(var(--w) * 0.45) auto 14px; transform: perspective(calc(var(--w) * 8.5)) rotateX(24deg); transform-style: preserve-3d; }
+.book::before { content: ""; position: absolute; inset: -5% -5% -7%; border-radius: 10px; background: linear-gradient(90deg, #35611f, #4c8132 48%, #2b4f19 50%, #4c8132 52%, #35611f); box-shadow: 0 26px 40px rgb(0 0 0 / 0.4), 0 0 70px rgb(255 217 120 / 0.22); transform: translateZ(-4px); transition: box-shadow 0.4s; }
+.book[data-out="true"]::before { box-shadow: 0 26px 40px rgb(0 0 0 / 0.4); }
+.book-page { position: absolute; top: 0; width: var(--w); height: var(--h); padding: calc(var(--w) * 0.11) calc(var(--w) * 0.1); display: grid; align-content: start; gap: calc(var(--w) * 0.068); background: #f6f3e8; backface-visibility: hidden; }
+.book-page i { display: block; height: max(2px, calc(var(--w) * 0.031)); border-radius: 3px; background: #b9b4a0; }
+.book-page i:nth-child(1) { width: 55%; height: max(3px, calc(var(--w) * 0.046)); background: #55584c; }
+.book-page i:nth-child(4) { width: 80%; }
+.book-page i:nth-child(7) { width: 62%; }
+.book-right i:nth-child(3) { background: #f2bf4c; box-shadow: 0 0 0 3px rgb(255 217 120 / 0.55); transition: background 0.4s, box-shadow 0.4s; }
+.book[data-out="true"] .book-right i:nth-child(3) { background: #b8433d; box-shadow: 0 0 0 3px rgb(184 67 61 / 0.3); }
+.book-left { left: 0; border-radius: 6px 2px 2px 6px; background: linear-gradient(90deg, #f6f3e8 70%, #d9d4bf); }
+.book-right { left: var(--w); border-radius: 2px 6px 6px 2px; background: linear-gradient(90deg, #d9d4bf, #f6f3e8 30%); }
+.book-leaf { position: absolute; top: 0; left: var(--w); width: var(--w); height: var(--h); transform-origin: left center; transform-style: preserve-3d; transform: translateZ(1px); animation: book-turn 5.4s cubic-bezier(0.45, 0.05, 0.35, 1) infinite; }
+.book-leaf:nth-of-type(4) { animation-delay: -3.6s; }
+.book-leaf:nth-of-type(5) { animation-delay: -1.8s; }
+.book-leaf .book-page { left: 0; }
+.book-leaf .book-left { transform: rotateY(180deg); }
+@keyframes book-turn { 0% { transform: translateZ(1px) rotateY(0); } 33%, 99.9% { transform: translateZ(1px) rotateY(-180deg); } 100% { transform: translateZ(1px) rotateY(0); } }

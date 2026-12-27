@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Dial, GLOWS } from "./control";
+import Book from "./book";
 import { lineNumber, sourceById, STATE_ICON } from "./model";
 import { Icon } from "./ui";
 import type { Sentry } from "./use-sentry";
@@ -12,7 +12,7 @@ const OUTCOMES = [
   { state: "check", text: "A line resting on a fallen one is checked again." },
 ] as const;
 
-// Where a visitor lands: what Tekmerion is, one line of the report as a lamp, and the move that puts it out.
+// Where a visitor lands: what Tekmerion is, one line of the report under an open book, and the move that makes it fall.
 export default function Welcome({ app, onStart, onAgents }: { app: Sentry; onStart: () => void; onAgents: () => void }) {
   const { report, crossed, verdicts, toggle } = app;
   const line = report.lines[1];
@@ -23,12 +23,12 @@ export default function Welcome({ app, onStart, onAgents }: { app: Sentry; onSta
 
   return (
     <div className="welcome">
-      <div className="welcome-lamp">
-        <Dial share={out ? 0 : 1} steps={1} state={state} glow={GLOWS[0]} />
+      <div className="welcome-book">
+        <Book out={out} />
         <p className="welcome-line" data-out={out} aria-live="polite">
           <b>Line {lineNumber(report, line.id)}</b> <span>{line.text}</span>
           <small key={String(off)}>
-            {out ? `It fell: ${verdicts[line.id].why.toLowerCase()}.` : `Lit by (${source.id}) ${source.name}, retracted ${source.retracted}.`}
+            {out ? `It fell: ${verdicts[line.id].why.toLowerCase()}.` : `Backed by (${source.id}) ${source.name}, retracted ${source.retracted}.`}
           </small>
         </p>
       </div>
