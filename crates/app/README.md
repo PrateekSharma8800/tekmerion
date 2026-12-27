@@ -65,7 +65,7 @@ If a review already counted a study, a line that cites both rests on one thing. 
 
 - Three jobs run at once, and the rest wait in order. A user has one at a time.
 - A run is saved after every step. After a restart it carries on by itself.
-- One report can use 1,000,000 AI tokens and one day 5,000,000, for all users together. `TEKMERION_REPORT_TOKENS` and `TEKMERION_DAY_TOKENS` change that. The day is in UTC. A request that is already on its way when a limit is reached still finishes.
+- One report can use 1,000,000 AI tokens and one day 5,000,000, for all users together. `TEKMERION_REPORT_TOKENS` and `TEKMERION_DAY_TOKENS` change that. The day is in UTC. Deleting a run does not give back tokens to either budget. A request that is already on its way when a limit is reached still finishes.
 - `TEKMERION_ALERT_URL` is a Slack or Discord webhook that hears about failures. The log and the alerts hold fixed words and a job's id, never a user's text or a key.
 - `TEKMERION_WRITER=flash` writes with the better model, which has 20 free requests a day.
 
@@ -146,7 +146,7 @@ When a line is still `not_checked` after a check, the user may have the paper. `
 
 ## Checking again after a report is done
 
-Once a day every paper with a DOI, in every saved report, is looked up in Crossref again. What it finds goes into the report, so the lines change as they do after any retraction. If Crossref can't be reached at all, it tries again every hour. A paper that got no answer, because Crossref was down or the program stopped, is also asked about again every hour, not only the next day.
+At startup and once a day after that, every paper with a DOI, in every saved report, is looked up in Crossref again. What it finds goes into the report, so the lines change as they do after any retraction. If Crossref can't be reached at all, it tries again every hour. A paper that got no answer, because Crossref was down or the program stopped, is also asked about again every hour, not only the next day.
 
 When a paper was retracted, its user gets one email. It names the lines that no longer stand. The same retraction is never mailed twice. For a private draft the email has only the line numbers, because an email passes through other companies.
 
@@ -169,7 +169,7 @@ A saved run is a copy of the past, so it is not checked again.
 
 ## Backups
 
-- Once a day the whole database is copied to `backups/tekmerion-<day>.db`, and checked. Seven are kept. A failure goes to the alerts.
+- Once a day the whole database is copied to `backups/tekmerion-<day>.db`, and checked. Only today and the six previous UTC days are kept. Cleanup runs hourly once today's copy is in place. A failure goes to the alerts.
 - They hold everyone's drafts, so only the user who runs the program can read them. Git ignores them.
 - **They are on the same disk.** Point `TEKMERION_BACKUPS` to another disk before real users come.
 - A deleted report stays in the backups for up to 7 days. The website must say so where a user deletes one.

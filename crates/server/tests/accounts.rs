@@ -740,3 +740,35 @@ async fn a_new_version_shows_what_changed() {
         .find(|r| r["id"] == json!(new));
     assert!(kept.unwrap()["before"].is_null());
 }
+
+#[test]
+fn deleting_a_run_keeps_its_cost_on_the_report_and_the_day() {
+    let store = Store::in_memory().unwrap();
+    let owner = store.sign_up("me@example.com", "a long password").unwrap();
+    let id = store
+        .create_for(&owner, Kind::Draft, "Mine", Who::User)
+        .unwrap()
+        .id;
+    let start = || {
+        store
+            .start_job(&owner, server::JobKind::Check, "Mine", Some(&id))
+            .unwrap()
+    };
+    let first = start();
+    store.spend(&first.id, 1_000_000).unwrap();
+    store.finish_job(&first.id, &id, None).unwrap();
+    let next = start();
+    assert_eq!(store.spent(&next.id).unwrap(), (1_000_000, 1_000_000));
+    store.delete_job(&owner, &first.id).unwrap();
+    assert!(store.delete_job(&owner, &first.id).is_err());
+    assert_eq!(store.spent(&next.id).unwrap(), (1_000_000, 1_000_000));
+    store.spend(&next.id, 12).unwrap();
+    store.finish_job(&next.id, &id, None).unwrap();
+    store.delete_job(&owner, &next.id).unwrap();
+    assert_eq!(store.spent(&start().id).unwrap(), (1_000_012, 1_000_012));
+    store.delete(&id).unwrap();
+    let other = store
+        .start_job(&owner, server::JobKind::Report, "Another", None)
+        .unwrap();
+    assert_eq!(store.spent(&other.id).unwrap(), (0, 1_000_012));
+}

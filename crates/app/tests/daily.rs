@@ -105,7 +105,10 @@ impl Mail for &Box {
 type Program = (Store, Arc<Jobs<NoAi, Crossref>>, Router, Crossref);
 
 fn program() -> Program {
-    let store = Store::in_memory().unwrap();
+    program_with(Store::in_memory().unwrap())
+}
+
+fn program_with(store: Store) -> Program {
     let web = Crossref::default();
     let setup = Setup {
         ai: NoAi,
@@ -774,4 +777,40 @@ async fn a_notice_follows_the_doi_that_was_looked_up() {
         assert_eq!(paper.notice, Notice::NotChecked, "{lookup}");
         assert!(store.news_for(&user).unwrap().is_empty());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_partial_failure_retries_only_the_unanswered_doi() {
+    let (store, jobs, _, web) = program();
+    let me = store.sign_up("me@example.com", "a long password").unwrap();
+    let mine = report(&store, &me, Kind::Draft);
+    web.set("10.1/bad", "clear");
+    web.set("10.1/good", "clear");
+    assert!(check_papers(&jobs).await.unwrap());
+
+    next_day(&store, &web);
+    web.says.lock().unwrap().remove("10.1/bad");
+    assert!(check_papers(&jobs).await.unwrap());
+    assert_eq!(
+        store.get(&mine).unwrap().sources[0].notice,
+        Notice::NoneFound
+    );
+    web.asked.lock().unwrap().clear();
+    web.set("10.1/bad", "retraction");
+    for _ in 0..2 {
+        assert!(check_papers(&jobs).await.unwrap());
+    }
+    let asked = web.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].ends_with("%2Fbad"));
+    assert_eq!(
+        store.get(&mine).unwrap().sources[0].notice,
+        Notice::Retracted
+    );
+
+    let (_, restarted, _, web) = program_with(store);
+    web.set("10.1/bad", "clear");
+    web.set("10.1/good", "clear");
+    assert!(check_papers(&restarted).await.unwrap());
+    assert_eq!(web.asked.lock().unwrap().len(), 2);
 }

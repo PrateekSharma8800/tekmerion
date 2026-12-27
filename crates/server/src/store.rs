@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 12] = [
+const STEPS: [&str; 13] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -35,6 +35,7 @@ const STEPS: [&str; 12] = [
     // own, `password` is empty.
     "ALTER TABLE users ADD COLUMN google TEXT;
      CREATE UNIQUE INDEX users_by_google ON users (google);",
+    "ALTER TABLE reports ADD COLUMN deleted_job_tokens INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug)]
@@ -1380,4 +1381,33 @@ fn optional_json<T: DeserializeOwned>(row: &Row, at: usize) -> rusqlite::Result<
 
 fn broken(at: usize, e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(at, rusqlite::types::Type::Text, Box::new(e))
+}
+
+#[test]
+fn version_12_keeps_existing_reports_and_spending() {
+    let db = Connection::open_in_memory().unwrap();
+    for step in &STEPS[..12] {
+        db.execute_batch(step).unwrap();
+    }
+    db.execute_batch(
+        "PRAGMA user_version = 12;
+         INSERT INTO users (id, email, password, created_at) VALUES ('u', 'me@example.com', '', 'then');
+         INSERT INTO reports (id, kind, title, created_at, owner) VALUES ('r', 'draft', 'Old', 'then', 'u');
+         INSERT INTO jobs (id, owner, kind, state, title, report_id, tokens, created_at)
+            VALUES ('j', 'u', 'check', 'done', 'Old', 'r', 123, 'then');
+         INSERT INTO spending VALUES (date('now'), 456);"
+    ).unwrap();
+    let store = Store::setup(db).unwrap();
+    assert_eq!(store.get("r").unwrap().title, "Old");
+    assert_eq!(store.job("j").unwrap().tokens, 123);
+    assert_eq!(store.spent("j").unwrap(), (123, 456));
+    let owner = User {
+        id: "u".into(),
+        email: "me@example.com".into(),
+    };
+    store.delete_job(&owner, "j").unwrap();
+    let next = store
+        .start_job(&owner, crate::JobKind::Check, "Old", Some("r"))
+        .unwrap();
+    assert_eq!(store.spent(&next.id).unwrap(), (123, 456));
 }
