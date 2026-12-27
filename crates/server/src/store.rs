@@ -153,6 +153,8 @@ pub struct Overview {
     #[serde(flatten)]
     pub summary: Summary,
     pub lines: Counts,
+    /// How many lines to look at first. See [`Report::need_attention`].
+    pub attention: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -458,7 +460,12 @@ impl Store {
                 report => report?,
             };
             let lines = report.counts();
-            all.push(Overview { summary, lines });
+            let attention = report.need_attention();
+            all.push(Overview {
+                summary,
+                lines,
+                attention,
+            });
         }
         Ok(all)
     }

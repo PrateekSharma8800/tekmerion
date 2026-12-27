@@ -62,7 +62,7 @@ Every path below starts with `/api/reports`.
 
 | Method and path | Body |
 |---|---|
-| `GET /`: the user's reports, newest first, with how many `lines` stand, fall, need a check and so on. `before` is the earlier version of a draft | |
+| `GET /`: the user's reports, newest first, with how many `lines` stand, fall, need a check and so on. `attention` is how many to look at first: also a line that still stands, if a paper it cites was retracted. `before` is the earlier version of a draft | |
 | `POST /` | `kind` (`draft` or `question`), `title` |
 | `GET /{report}` | |
 | `GET /{report}?at={n}`: the report as it was after log row `n` | |
