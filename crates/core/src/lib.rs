@@ -293,6 +293,31 @@ impl Report {
         Ok(source)
     }
 
+    /// Gives a source the DOI that the user confirmed, or takes a wrong one away.
+    /// It is a new paper for the retraction check, so what that found is gone.
+    pub fn set_doi(&mut self, source_id: &str, doi: Option<String>) -> Result<Source, Problem> {
+        let doi = doi.as_deref().map(tidy_doi).transpose()?;
+        let mut others = self.sources.iter().filter(|s| s.id != source_id);
+        if let Some(same) = others.find(|s| doi.is_some() && s.doi == doi) {
+            return invalid(format!("{} already has this DOI", same.id));
+        }
+        let read = self.claims.iter().any(|c| {
+            c.source_id == source_id && (c.review.is_some() || !c.quote.trim().is_empty())
+        });
+        let source = find(&mut self.sources, source_id, |s| &s.id)?;
+        if source.doi == doi {
+            return Ok(source.clone());
+        }
+        // The quotes would then stand under a paper they are not from.
+        if source.doi.is_some() && read {
+            return invalid("this paper was already read, so its DOI can't change");
+        }
+        source.doi = doi;
+        source.notice = Notice::NotChecked;
+        source.notice_date = None;
+        Ok(source.clone())
+    }
+
     /// Saves what a retraction check found.
     pub fn set_notice(
         &mut self,

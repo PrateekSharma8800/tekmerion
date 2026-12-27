@@ -627,6 +627,15 @@ fn full_run() -> SavedRun {
         };
         store.add_claim(&id, claim, agent).unwrap();
     }
+    // A paper that gets its DOI later.
+    let bare = NewSource {
+        title: "Paper 3".into(),
+        ..NewSource::default()
+    };
+    store.add_source(&id, bare, agent).unwrap();
+    store
+        .set_doi(&id, "s3", Some("10.1000/3".into()), user)
+        .unwrap();
     let date = Some("2024-01-01".to_string());
     store
         .set_notice(&id, "s1", Notice::Corrected, date, agent)

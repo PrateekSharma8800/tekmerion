@@ -10,6 +10,7 @@ use crate::discovery::Discovery;
 use crate::extract::extract;
 use crate::http::Fetch;
 use crate::includes::{IncludesCheck, ReportPaper, find_includes};
+use crate::lookup::Found;
 use crate::paper::Paper;
 use crate::retraction::{Crossref, Status, Why};
 use crate::text;
@@ -53,6 +54,16 @@ impl<H: Fetch, T: Transport> Researcher<H, T> {
     pub async fn check_many(&self, dois: &[String]) -> Vec<Notice> {
         let found = self.crossref.check_many(&self.http, dois).await;
         found.into_iter().map(notice).collect()
+    }
+
+    /// Papers that a reference without a DOI may be. See [`Crossref::look_up`].
+    pub async fn look_up(&self, reference: &str) -> Result<Vec<(Found, Notice)>, Why> {
+        let found = self.crossref.look_up(&self.http, reference).await?;
+        let with = |one: Found| {
+            let said = notice(one.status);
+            (one, said)
+        };
+        Ok(found.into_iter().map(with).collect())
     }
 
     /// Which of these papers may already count another one of them.

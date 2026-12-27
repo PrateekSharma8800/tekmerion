@@ -8,6 +8,7 @@ mod extract;
 mod http;
 mod includes;
 mod library;
+mod lookup;
 mod openalex;
 mod paper;
 mod quote;
@@ -28,6 +29,7 @@ pub use includes::{
     IncludeSuggestion, IncludesCheck, ReportPaper, UncheckedInclude, find_includes, is_review,
 };
 pub use library::{Library, Opened};
+pub use lookup::Found;
 pub use paper::{Kind, Paper};
 pub use quote::{Text, plain};
 pub use researcher::Researcher;

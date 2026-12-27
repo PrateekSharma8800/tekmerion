@@ -630,6 +630,17 @@ impl Store {
         self.change(report, who, "source_added", |r, _| r.add_source(new))
     }
 
+    /// `None` takes the DOI away.
+    pub fn set_doi(
+        &self,
+        report: &str,
+        source: &str,
+        doi: Option<String>,
+        who: Who,
+    ) -> Result<Source> {
+        self.change(report, who, "doi_set", |r, _| r.set_doi(source, doi))
+    }
+
     pub fn set_notice(
         &self,
         report: &str,
@@ -749,7 +760,7 @@ impl Item for Source {
                                   notice_date, includes, crossed_out)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (report_id, id) DO UPDATE SET
-                 notice = excluded.notice, notice_date = excluded.notice_date,
+                 doi = excluded.doi, notice = excluded.notice, notice_date = excluded.notice_date,
                  includes = excluded.includes, crossed_out = excluded.crossed_out",
             params![
                 report,
@@ -1207,6 +1218,7 @@ fn redo(
                 url: s.url,
             })
         }),
+        "doi_set" => same(entry, |s: Source| r.set_doi(target, s.doi)),
         "source_checked" => same(entry, |s: Source| {
             r.set_notice(target, s.notice, s.notice_date)
         }),

@@ -13,13 +13,14 @@ use search::{Discovery, Fetch, Library, MANY, ReportPaper, Researcher};
 use serde::Serialize;
 use serde_json::Value;
 use server::{Job, JobKind, JobState, Store, User, Who, run as blocking};
-use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report};
+use tekmerion_core::{Kind, NewDraft, Notice, Problem, Report, Source};
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
 use crate::added::{Added, looks_like};
 use crate::alerts::Alerts;
 use crate::check::{can_add, check, check_added};
+use crate::draft::is_open;
 use crate::file::Files;
 use crate::limits::{JOB, Limits, Metered};
 
@@ -64,6 +65,25 @@ pub struct MayInclude {
 pub struct Unchecked {
     pub source: String,
     pub why: String,
+}
+
+/// Papers that a reference may be, for the user to confirm.
+#[derive(Debug, Default, Serialize)]
+pub struct LookedUp {
+    pub found: Vec<MayBe>,
+    /// Why nobody could look. `null` with nothing found means that no paper has
+    /// the same title, first author and year.
+    pub why: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MayBe {
+    pub doi: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub year: Option<i32>,
+    pub journal: Option<String>,
+    pub notice: Notice,
 }
 
 pub struct Jobs<T: Transport, H> {
@@ -172,6 +192,66 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
                 })
                 .collect(),
         })
+    }
+
+    /// Looks in Crossref for the paper behind a reference without a DOI. Changes
+    /// nothing. Only the reference is sent, never a line of the draft.
+    pub async fn look_up(&self, report: String, source: String) -> server::Result<LookedUp> {
+        let report = blocking(self.store.clone(), move |s| s.get(&report)).await?;
+        let known = report.sources.iter().find(|s| s.id == source);
+        let source = known.ok_or(Problem::NotFound(source))?;
+        let no = |why: &str| {
+            Ok(LookedUp {
+                why: Some(why.to_string()),
+                ..LookedUp::default()
+            })
+        };
+        if source.doi.is_some() {
+            return no("this paper has a DOI already");
+        }
+        if is_open(&source.title) {
+            return no("there is no reference to look for");
+        }
+        match self.team.search.look_up(&source.title).await {
+            Ok(found) => Ok(LookedUp {
+                found: found
+                    .into_iter()
+                    .map(|(one, notice)| MayBe {
+                        doi: one.doi,
+                        title: one.title,
+                        authors: one.authors,
+                        year: one.year,
+                        journal: one.journal,
+                        notice,
+                    })
+                    .collect(),
+                why: None,
+            }),
+            Err(_) => no("Crossref couldn't be reached. Try again in a moment"),
+        }
+    }
+
+    /// Saves the DOI that the user confirmed, and asks right away whether that
+    /// paper was retracted. If nobody answers, the daily check asks again.
+    pub async fn set_doi(
+        &self,
+        report: String,
+        source: String,
+        doi: Option<String>,
+    ) -> server::Result<Source> {
+        let (id, item) = (report.clone(), source.clone());
+        let set = move |s: Store| s.set_doi(&id, &item, doi, Who::User);
+        let saved = blocking(self.store.clone(), set).await?;
+        let Some(doi) = saved.doi.as_deref() else {
+            return Ok(saved);
+        };
+        let found = self.team.search.check(doi).await;
+        if found == Notice::NotChecked {
+            return Ok(saved);
+        }
+        let who = Who::Agent("Retraction check");
+        let save = move |s: Store| s.set_notice(&report, &source, found, None, who);
+        blocking(self.store.clone(), save).await
     }
 
     /// Saves a pasted draft, and then looks its papers up in Crossref. That goes

@@ -53,6 +53,13 @@ impl Fetch for Crossref {
                 "title": ["Tutors: a meta-analysis"],
                 "reference": [{ "DOI": "10.1000/good" }, { "unstructured": "A book" }],
             }),
+            "found by its name" => json!({ "items": [{
+                "DOI": "10.1000/Tutors",
+                "title": ["RETRACTED ARTICLE: Tutors at home help a little"],
+                "author": [{ "family": "Rao" }],
+                "issued": { "date-parts": [[2024]] },
+                "updated-by": [{ "type": "retraction" }],
+            }] }),
             kind => json!({ "updated-by": [{ "type": kind }] }),
         };
         Ok(Page {
@@ -578,4 +585,102 @@ async fn a_review_that_may_count_another_paper_is_suggested() {
     let (status, _) = send(&router, "PUT", &includes, &cookie, &yes).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(ask().await["suggestions"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reference_without_a_doi_is_looked_up_and_the_user_confirms_it() {
+    let (store, _, router, web) = program();
+    web.set("HomeLearning", "found by its name");
+    web.set("10.1000/tutors", "retraction");
+    let user = store.sign_up("a@test.in", "a long password").unwrap();
+    let cookie = format!("tekmerion_session={}", store.start_session(&user).unwrap());
+    let text = "My own secret line [1]. Another one [2].\n\nReferences\n\
+        [1] Rao A (2024). Tutors at home help a little. HomeLearning";
+    let body = json!({ "title": "T", "text": text }).to_string();
+    let (status, reply) = send(&router, "POST", "/api/drafts/text", &cookie, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let id = serde_json::from_str::<Value>(&reply).unwrap()["id"].clone();
+    let at = |source: &str, what: &str| {
+        format!(
+            "/api/reports/{}/sources/{source}/{what}",
+            id.as_str().unwrap()
+        )
+    };
+
+    let other = store.sign_up("b@test.in", "a long password").unwrap();
+    let other = format!("tekmerion_session={}", store.start_session(&other).unwrap());
+    let doi = json!({ "doi": "https://doi.org/10.1000/Tutors" }).to_string();
+    for (method, what, body) in [("GET", "lookup", ""), ("PUT", "doi", doi.as_str())] {
+        for (who, code) in [
+            ("", StatusCode::UNAUTHORIZED),
+            (&other, StatusCode::NOT_FOUND),
+        ] {
+            let (status, _) = send(&router, method, &at("s1", what), who, body).await;
+            assert_eq!(status, code, "{method} {what}");
+        }
+    }
+
+    let ask = |method: &'static str, path: String, body: String| {
+        let (router, cookie) = (&router, &cookie);
+        async move {
+            let (status, reply) = send(router, method, &path, cookie, &body).await;
+            let reply = serde_json::from_str::<Value>(&reply).unwrap_or_default();
+            (status, reply)
+        }
+    };
+    web.asked.lock().unwrap().clear();
+    let (status, reply) = ask("GET", at("s1", "lookup"), String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    let paper = json!({
+        "doi": "10.1000/tutors", "title": "Tutors at home help a little", "authors": ["Rao"],
+        "year": 2024, "journal": null, "notice": "retracted",
+    });
+    assert_eq!(reply, json!({ "found": [paper], "why": null }));
+    let asked = web.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(!asked[0].contains("secret"), "{}", asked[0]);
+
+    // Nothing is joined until the user says so, and a slip in the body isn't a yes.
+    let report = store.get(id.as_str().unwrap()).unwrap();
+    assert_eq!(report.sources[0].doi, None);
+    let (status, _) = ask("PUT", at("s1", "doi"), "{}".into()).await;
+    assert!(status.is_client_error());
+
+    let (status, saved) = ask("PUT", at("s1", "doi"), doi.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["doi"], "10.1000/tutors");
+    assert_eq!(saved["notice"], "retracted");
+    let report = store.get(id.as_str().unwrap()).unwrap();
+    assert_eq!(report.judge()[0].state, State::CheckAgain);
+
+    // One of our own titles is not a reference, so nothing is asked about it.
+    web.asked.lock().unwrap().clear();
+    for (source, why) in [
+        ("s1", "this paper has a DOI already"),
+        ("s2", "there is no reference to look for"),
+    ] {
+        let (_, reply) = ask("GET", at(source, "lookup"), String::new()).await;
+        assert_eq!(reply, json!({ "found": [], "why": why }));
+    }
+    assert_eq!(web.asked.lock().unwrap().len(), 0);
+    let (status, _) = ask("GET", at("s9", "lookup"), String::new()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // It can be taken back. Without a network that is said, and not "nothing found".
+    let (_, saved) = ask("PUT", at("s1", "doi"), r#"{ "doi": null }"#.into()).await;
+    assert_eq!(
+        (&saved["doi"], &saved["notice"]),
+        (&Value::Null, &json!("not_checked"))
+    );
+    web.says.lock().unwrap().clear();
+    let (_, reply) = ask("GET", at("s1", "lookup"), String::new()).await;
+    assert_eq!(
+        reply["why"],
+        "Crossref couldn't be reached. Try again in a moment"
+    );
+    let (status, saved) = ask("PUT", at("s1", "doi"), doi).await;
+    assert_eq!(
+        (status, &saved["notice"]),
+        (StatusCode::OK, &json!("not_checked"))
+    );
 }
