@@ -10,7 +10,7 @@ use agents::{
     same_papers,
 };
 use search::{Fetch, Library, Text};
-use server::{Checked, JobState, Store, Who};
+use server::{Checked, JobState, Store};
 use tekmerion_core::{Claim, LinkedBy as Linked, Notice, Problem, Report, Verdict};
 
 use crate::added::Added;
@@ -87,7 +87,7 @@ pub(crate) async fn check<T: Transport, H: Fetch>(
             .set_job(job, JobState::Working, Some(&say))
             .map_err(failed)?;
         let found = read(models, library, http, None, &draft, &waiting, some).await?;
-        store.save_check(report, &found).map_err(failed)?;
+        store.save_check(report, &found, None).map_err(failed)?;
     }
 
     // Again from the record, because the user may have worked on it meanwhile.
@@ -139,6 +139,10 @@ pub(crate) async fn check_added<T: Transport, H: Fetch>(
         // The user did something else with it meanwhile.
         return Ok("No line still waits for this paper.".into());
     };
+    let changed = "The paper changed. Please check the citation again.";
+    if draft.sources[at].doi != added.doi {
+        return Ok(changed.into());
+    }
     let found = read(models, library, http, Some(added), &draft, &waiting, &[at]).await?;
     // Nobody can look this file up again, so the log must say where the words
     // are from.
@@ -146,8 +150,12 @@ pub(crate) async fn check_added<T: Transport, H: Fetch>(
         "Added a PDF of {}. What comes next about this paper was checked against that file",
         added.source
     );
-    store.note(report, Who::User, &note).map_err(failed)?;
-    store.save_check(report, &found).map_err(failed)?;
+    if !store
+        .save_check(report, &found, Some(&note))
+        .map_err(failed)?
+    {
+        return Ok(changed.into());
+    }
 
     let lines = |which: fn(&Checked) -> bool| {
         let of = waiting.iter().filter(|w| {
@@ -289,6 +297,8 @@ async fn read<T: Transport, H: Fetch>(
         };
         let verdict = claim.review.as_ref().map(|r| r.verdict);
         found.push(Checked {
+            source: draft.sources[w.source].id.clone(),
+            doi: draft.sources[w.source].doi.clone(),
             claim: w.claim.clone(),
             quote: claim.quote.clone(),
             verdict: match verdict {

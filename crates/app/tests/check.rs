@@ -28,11 +28,16 @@ type Asked = Arc<Mutex<Vec<String>>>;
 /// Copies the quote for a sentence about scores, if the paper has it. Says that
 /// the last line rests on the first.
 #[derive(Clone)]
-struct Ai(Asked);
+struct Ai(Asked, Arc<Mutex<Option<(Store, String)>>>);
 
 impl Transport for Ai {
     async fn post(&self, url: &str, _: &[(&str, String)], body: &Value) -> Result<Reply, String> {
         self.0.lock().unwrap().push(body.to_string());
+        if let Some((store, id)) = self.1.lock().unwrap().take() {
+            store
+                .set_doi(&id, "s1", Some("10.1/closed".into()), Who::User)
+                .unwrap();
+        }
         let used = json!({ "total_tokens": TOKENS });
         let body = if url.contains("groq") {
             let prompt = body["messages"][0]["content"].as_str().unwrap();
@@ -114,14 +119,16 @@ struct Program {
     store: Store,
     jobs: Arc<Jobs<Ai, Web>>,
     ai: Asked,
+    edit: Arc<Mutex<Option<(Store, String)>>>,
     web: Asked,
 }
 
 fn open(file: &Path, private_ai: bool, budget: i64) -> Program {
     let store = Store::open(file).unwrap();
     let (ai, web) = (Asked::default(), Asked::default());
+    let edit = Arc::default();
     let setup = Setup {
-        ai: Ai(ai.clone()),
+        ai: Ai(ai.clone(), Arc::clone(&edit)),
         keys: Keys {
             gemini: Some("test".into()),
             groq: Some("test".into()),
@@ -143,6 +150,7 @@ fn open(file: &Path, private_ai: bool, budget: i64) -> Program {
         store,
         jobs,
         ai,
+        edit,
         web,
     }
 }
@@ -271,7 +279,11 @@ async fn each_line_is_checked_against_its_papers() {
     let (_, job) = send(&p, &cookie, "POST", &path, Value::Null).await;
     let job = ended(&p, &cookie, &job).await;
     assert_eq!(job["message"], "Couldn't check 1 of 3 citations.");
-    let web = p.web.lock().unwrap().join(" ");
+    // The retraction lookup from when the draft was saved may still be asking
+    // Crossref. Only the papers that were opened count here.
+    let mut web = p.web.lock().unwrap().clone();
+    web.retain(|url| !url.contains("api.crossref.org"));
+    let web = web.join(" ");
     assert!(
         web.contains("part") && !web.contains("2Fopen") && !web.contains("closed"),
         "{web}"
@@ -544,4 +556,86 @@ async fn an_added_pdf_is_not_kept_for_later() {
         "{why}"
     );
     assert!(p.ai.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn recovered_repairs_respect_the_current_private_ai_setting() {
+    let file = File::new("audit-recovery");
+    let p = open(&file.0, true, 1_000_000);
+    let (u, cookie) = person(&p.store, "audit@example.invalid");
+    let id = save(
+        &p,
+        &cookie,
+        &[("DRAFTMARKER evidence [1].", &[0])],
+        &["10.1/open".into()],
+    )
+    .await;
+    p.store.cross_out(&id, "s1", true, Who::User).unwrap();
+    p.store
+        .add_claim(
+            &id,
+            tekmerion_core::NewClaim {
+                source_id: "s1".into(),
+                text: "DRAFTMARKER evidence".into(),
+                quote: "A trial".into(),
+            },
+            Who::User,
+        )
+        .unwrap();
+    let j = p
+        .store
+        .start_job(&u, server::JobKind::Repair, "Mine", Some(&id))
+        .unwrap();
+    drop(p);
+    let p = open(&file.0, false, 1_000_000);
+    let (_, why) = send(
+        &p,
+        &cookie,
+        "POST",
+        &format!("/api/reports/{id}/repairs"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(p.jobs.recover().unwrap(), 1);
+    let job = ended(&p, &cookie, &json!({"id":j.id})).await;
+    assert!(p.ai.lock().unwrap().is_empty());
+    assert!(p.web.lock().unwrap().is_empty());
+    assert_eq!(job["state"], "failed");
+    assert_eq!(job["message"], why["error"]);
+}
+
+#[tokio::test]
+async fn changing_the_doi_during_a_check_discards_the_old_evidence() {
+    for pdf in [false, true] {
+        let file = File::new(if pdf { "changed-pdf" } else { "changed-paper" });
+        let p = open(&file.0, true, 1_000_000);
+        let (_, cookie) = person(&p.store, "me@test.in");
+        let id = save(
+            &p,
+            &cookie,
+            &[("Scores rose [1].", &[0])],
+            &["10.1/open".into()],
+        )
+        .await;
+        *p.edit.lock().unwrap() = Some((p.store.clone(), id.clone()));
+        let path = format!("/api/reports/{id}");
+        let (_, job) = if pdf {
+            let whole = paper(&["doi:10.1/open", QUOTE, "References", "1. A book"]);
+            add(&p, &cookie, &format!("{path}/sources/s1/pdf"), &whole, true).await
+        } else {
+            send(&p, &cookie, "POST", &format!("{path}/check"), Value::Null).await
+        };
+        let end = ended(&p, &cookie, &job).await;
+        assert_eq!(end["state"], "done");
+        let r = p.store.get(&id).unwrap();
+        assert_eq!(r.sources[0].doi.as_deref(), Some("10.1/closed"));
+        assert!(r.claims[0].quote.is_empty());
+        assert_eq!(states(&p, &id), [State::NotChecked]);
+        assert!(
+            !end["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("PDF backs")
+        );
+    }
 }

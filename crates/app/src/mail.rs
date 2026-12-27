@@ -135,10 +135,15 @@ pub fn write(letter: &Letter, site: &str, off: &str) -> String {
     let mut text = String::from("A paper you used was retracted after your report was made.\n");
     for item in &letter.items {
         let news = &item.news;
-        text += &format!(
-            "\nReport: {}\nPaper: {}\n",
-            news.report_title, news.source_title
-        );
+        match item.kind {
+            Kind::Draft => text += "\nPrivate draft\n",
+            Kind::Question => {
+                text += &format!(
+                    "\nReport: {}\nPaper: {}\n",
+                    news.report_title, news.source_title
+                )
+            }
+        }
         if news.lines.is_empty() {
             text += "No line lost its only support, but look at the ones that cite it.\n";
             continue;

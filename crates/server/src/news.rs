@@ -86,8 +86,27 @@ impl Store {
     /// Saves what a later check found. For a retraction it also notes which
     /// lines that changed, in the same step, so the news can't get lost.
     pub fn recheck(&self, report: &str, source: &str, notice: Notice, who: Who) -> Result<()> {
+        self.recheck_if_current(report, source, None, notice, who)
+    }
+
+    pub fn recheck_if_current(
+        &self,
+        report: &str,
+        source: &str,
+        doi: Option<&str>,
+        notice: Notice,
+        who: Who,
+    ) -> Result<()> {
         self.write(|tx| {
             let mut loaded = load(tx, report)?;
+            if doi.is_some()
+                && !loaded
+                    .sources
+                    .iter()
+                    .any(|s| s.id == source && s.doi.as_deref() == doi)
+            {
+                return Ok(());
+            }
             let before = loaded.judge();
             let item = loaded.set_notice(source, notice, None)?;
             item.save(tx, report)?;
