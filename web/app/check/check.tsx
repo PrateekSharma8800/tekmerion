@@ -5,15 +5,17 @@ import { useEffect, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
 import { approve, ask, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
 import { ThemeButton } from "../sentry/ui";
+import Mine from "./mine";
 import Result from "./result";
 
 // Two ways in, a draft or a question. Both end at the same report. The address keeps what is open
 // after the #, so a reload doesn't lose it.
-type Open = { report: string } | { run: string } | null;
+type Open = { report: string } | { run: string } | { newer: string } | null;
 
 const fromHash = (): Open => {
   const [key, id] = location.hash.slice(1).split("=");
-  return id && key === "report" ? { report: id } : id && key === "run" ? { run: id } : null;
+  if (!id) return null;
+  return key === "report" ? { report: id } : key === "run" ? { run: id } : key === "new" ? { newer: id } : null;
 };
 
 export default function Check() {
@@ -44,7 +46,8 @@ export default function Check() {
         {session?.state === "in" && (
           <>
             {open && <button type="button" className="check-back" onClick={() => go("")}>← Check something else</button>}
-            {!open && <Start go={go} />}
+            {!open && <><Start go={go} /><Mine /></>}
+            {open && "newer" in open && <Start key={open.newer} go={go} replaces={open.newer} />}
             {open && "report" in open && <Result key={open.report} id={open.report} />}
             {open && "run" in open && <Run key={open.run} id={open.run} go={go} />}
           </>
@@ -54,7 +57,7 @@ export default function Check() {
   );
 }
 
-function Start({ go }: { go: (hash: string) => void }) {
+function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string }) {
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
   const [why, setWhy] = useState("");
@@ -70,8 +73,8 @@ function Start({ go }: { go: (hash: string) => void }) {
     setSending(true);
     setWhy("");
     const got = asking ? await ask(word("question"))
-      : chosen ? await saveFile(chosen)
-      : await saveText(word("title") || "My draft", word("text"));
+      : chosen ? await saveFile(chosen, replaces)
+      : await saveText(word("title") || "My draft", word("text"), replaces);
     setSending(false);
     if (!got.ok) return setWhy(got.why);
     go(`${asking ? "run" : "report"}=${got.data.id}`);
@@ -79,13 +82,13 @@ function Start({ go }: { go: (hash: string) => void }) {
 
   return (
     <>
-      <div className="check-tabs" role="group" aria-label="What to check">
+      {replaces ? <h2>Add a new version</h2> : <div className="check-tabs" role="group" aria-label="What to check">
         {[false, true].map((question) => (
           <button key={String(question)} type="button" aria-pressed={asking === question} onClick={() => { setAsking(question); setWhy(""); }}>
             {question ? "Ask a question" : "Check a draft"}
           </button>
         ))}
-      </div>
+      </div>}
       <form className="check-card" onSubmit={submit}>
         {asking ? (
           <label>Your question<textarea name="question" rows={3} placeholder="Does using AI help students learn?" /></label>

@@ -20,8 +20,9 @@ export const NO_ANSWER = "We couldn’t reach the server. Try again in a moment.
 async function call<T>(path: string, init: RequestInit = {}): Promise<Got<T>> {
   try {
     const res = await fetch(path, { cache: "no-store", ...init });
-    const said = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
-    if (res.ok && said) return { ok: true, data: said };
+    // 204 has no body, and "null" is an answer too: undefined means it couldn't be read.
+    const said = (res.status === 204 ? null : await res.json().catch(() => undefined)) as (T & { error?: string }) | undefined;
+    if (res.ok && said !== undefined) return { ok: true, data: said as T };
     return { ok: false, why: said?.error ?? NO_ANSWER };
   } catch {
     return { ok: false, why: NO_ANSWER };
@@ -31,10 +32,12 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<Got<T>> {
 const json = (method: string, body: object): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const at = encodeURIComponent;
 
-export const saveText = (title: string, text: string) => call<Report>("/api/drafts/text", json("POST", { title, text }));
-export function saveFile(file: File) {
+// `replaces` is the id of the earlier version of the same draft.
+export const saveText = (title: string, text: string, replaces?: string) => call<Report>("/api/drafts/text", json("POST", { title, text, replaces }));
+export function saveFile(file: File, replaces?: string) {
   const form = new FormData();
   form.append("file", file);
+  if (replaces) form.append("replaces", replaces);
   return call<Report>("/api/drafts/file", { method: "POST", body: form });
 }
 export const ask = (question: string) => call<Job>("/api/runs", json("POST", { question }));
@@ -66,3 +69,18 @@ export function summarize(report: Report, standing: Standing[]) {
     unchecked: kept.filter((r) => r.state === "not_checked").length,
   };
 }
+
+// My reports: the list, what a new version changed, and deleting one.
+export type Counts = Record<State, number>;
+export type Overview = { id: string; kind: "draft" | "question"; title: string; created_at: string; before: string | null; lines: Counts };
+export type Changes = {
+  lines: { line: string; words: "new" | "changed" | "same"; state_before: State | null; state: State }[];
+  lines_gone: { id: string; text: string }[];
+  sources_new: string[];
+  sources_gone: { id: string; text: string }[];
+};
+
+export const listReports = () => call<Overview[]>("/api/reports");
+export const deleteReport = (id: string) => call<null>(`/api/reports/${at(id)}`, { method: "DELETE" });
+export const getChanges = (id: string) => call<Changes | null>(`/api/reports/${at(id)}/changes`);
+export const needsAttention = (c: Counts) => c.falls + c.check_again + c.no_source;

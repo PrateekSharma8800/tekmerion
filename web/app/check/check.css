@@ -27,3 +27,7 @@
 .check-source { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); }
 .check-source small[data-notice="retracted"], .check-source small[data-notice="concern"] { color: var(--s-bad); }
 .check-source blockquote { margin: 0; color: var(--s-soft); }
+.sx.check .check-open { display: flex; align-items: center; min-height: 44px; font-weight: 600; overflow-wrap: anywhere; }
+.check-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.check-actions a { display: inline-flex; align-items: center; min-height: 44px; margin-right: auto; }
+.sx.check .check-delete { border-color: var(--s-bad); color: var(--s-bad); }
