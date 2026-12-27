@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getReport, getStanding, looking, summarize, type Notice, type Report, type Row, type Standing, type State } from "../../lib/check";
+import { getChanges, getReport, getStanding, looking, summarize, type Notice, type Changes, type Report, type Row, type Standing, type State } from "../../lib/check";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -15,6 +15,7 @@ export default function Result({ id }: { id: string }) {
   const [got, setGot] = useState<{ report: Report; standing: Standing[] } | null>(null);
   const [why, setWhy] = useState("");
   const [all, setAll] = useState(false);
+  const [changes, setChanges] = useState<Changes | null>(null);
 
   // The papers are looked up after the draft is saved: ask again every 2 seconds, for a minute.
   useEffect(() => {
@@ -28,6 +29,9 @@ export default function Result({ id }: { id: string }) {
       if (!standing.ok) return setWhy(standing.why);
       setGot({ report: report.data, standing: standing.data });
       if (looking(report.data) && Date.now() < end) timer = setTimeout(look, 2000);
+      // What changed since the earlier version. Null when there is none.
+      const since = await getChanges(id);
+      if (!gone && since.ok) setChanges(since.data);
     }
     void look();
     return () => { gone = true; clearTimeout(timer); };
@@ -45,6 +49,7 @@ export default function Result({ id }: { id: string }) {
         <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
         {unchecked} of {total} lines were not checked.
       </p>
+      {changes && <Since changes={changes} report={got.report} />}
       <ul>{attention.map((row) => <LineRow key={row.line.id} row={row} report={got.report} />)}</ul>
       {rest.length > 0 && (
         <button type="button" className="check-back" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -53,6 +58,27 @@ export default function Result({ id }: { id: string }) {
       )}
       {all && <ul>{rest.map((row) => <LineRow key={row.line.id} row={row} report={got.report} />)}</ul>}
     </article>
+  );
+}
+
+// What this version changed, compared with the one before it.
+function Since({ changes, report }: { changes: Changes; report: Report }) {
+  const number = (id: string) => report.lines.findIndex((l) => l.id === id) + 1;
+  const count = changes.lines.length + changes.lines_gone.length + changes.sources_gone.length;
+  return (
+    <details className="check-card">
+      <summary>{count ? `${count} changes since the last version` : "No changes since the last version"}</summary>
+      <ul>
+        {changes.lines.map((c) => (
+          <li key={c.line}>
+            Line {number(c.line)}: {c.words === "new" ? "new" : c.words === "changed" ? "new words" : "same words"}
+            {c.state_before && c.state_before !== c.state ? `, was “${STATE[c.state_before]}”, now “${STATE[c.state]}”` : `, ${STATE[c.state]}`}
+          </li>
+        ))}
+        {changes.lines_gone.map((l) => <li key={l.id}>Removed line: {l.text}</li>)}
+        {changes.sources_gone.map((s) => <li key={s.id}>Removed paper: {s.text}</li>)}
+      </ul>
+    </details>
   );
 }
 
