@@ -201,3 +201,15 @@ fn a_filled_copy_of_the_committed_sheet_is_read_whole() {
     let lines: usize = drafts.iter().map(|d| d.lines.len()).sum();
     assert_eq!((answers.len(), lines), (29, 29));
 }
+
+#[test]
+fn drafts_6_to_13_and_empty_sheet_parse_cleanly() {
+    let text = include_str!("../../../testset/drafts/d06-13.md");
+    let drafts = read_drafts(text).unwrap();
+    let numbers: Vec<u32> = drafts.iter().map(|d| d.number).collect();
+    assert_eq!(numbers, vec![6, 7, 8, 9, 10, 11, 12, 13]);
+
+    let sheet = include_str!("../../../testset/sheet-06-13.md");
+    let mut answers = Default::default();
+    read_answers(sheet, &drafts, &mut answers).unwrap();
+}
