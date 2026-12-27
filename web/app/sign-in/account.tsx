@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { getSession, NO_SERVER, signIn, signOut, signUp, type Session } from "../../lib/account";
+import { ThemeButton } from "../sentry/ui";
 
-// A plain screen for now. What it does is in lib/account.ts, so its look can change on its own.
+// The screen only. What it does is in lib/account.ts.
 export default function Account() {
   const [session, setSession] = useState<Session | null>(null);
   const [making, setMaking] = useState(false);
   const [sending, setSending] = useState(false);
   const [why, setWhy] = useState("");
+  const [shown, setShown] = useState(false);
 
   const look = () => getSession().then(setSession);
   useEffect(() => {
@@ -39,17 +41,21 @@ export default function Account() {
 
   return (
     <div className="sx account">
+      <div className="account-theme"><ThemeButton /></div>
+      <section className="account-art">
+        <h1><Link href="/">Tekmerion</Link></h1>
+        <p>Cross out a source. See what falls.</p>
+      </section>
       <main>
-        <Link href="/" className="account-home">← Tekmerion</Link>
-        <h1>{session?.state === "in" ? "Your account" : making ? "Make an account" : "Sign in"}</h1>
+        <h2>{session?.state === "in" ? "Your account" : making ? "Make an account" : "Welcome back"}</h2>
 
         {!session && <p role="status">Checking…</p>}
 
         {session?.state === "unavailable" && (
-          <>
+          <div className="account-off">
             <p role="alert">{NO_SERVER}</p>
             <button type="button" onClick={() => { setSession(null); void look(); }}>Try again</button>
-          </>
+          </div>
         )}
 
         {session?.state === "in" && (
@@ -60,20 +66,25 @@ export default function Account() {
           </>
         )}
 
-        {session?.state === "out" && (
+        {session && session.state !== "in" && (
           <>
+            <div className="account-tabs" role="group" aria-label="Sign in or make an account">
+              {[false, true].map((make) => (
+                <button key={String(make)} type="button" aria-pressed={making === make} onClick={() => { setMaking(make); setWhy(""); }}>
+                  {make ? "Make an account" : "Sign in"}
+                </button>
+              ))}
+            </div>
             <form onSubmit={submit}>
               <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-              <label>
-                {making ? "Password, 10 characters or more" : "Password"}
-                <input name="password" type="password" autoComplete={making ? "new-password" : "current-password"} minLength={making ? 10 : undefined} required />
-              </label>
+              <div className="account-password">
+                <label htmlFor="password">{making ? "Password, 10 characters or more" : "Password"}</label>
+                <input id="password" name="password" type={shown ? "text" : "password"} autoComplete={making ? "new-password" : "current-password"} minLength={making ? 10 : undefined} required />
+                <button type="button" aria-pressed={shown} aria-label="Show password" onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"}</button>
+              </div>
               {why && <p className="account-why" role="alert">{why}</p>}
               <button type="submit" className="account-go" disabled={sending}>{sending ? "One moment…" : making ? "Make an account" : "Sign in"}</button>
             </form>
-            <button type="button" className="account-other" onClick={() => { setMaking(!making); setWhy(""); }}>
-              {making ? "I already have an account" : "Make a new account"}
-            </button>
           </>
         )}
       </main>
