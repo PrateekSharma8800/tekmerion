@@ -78,17 +78,23 @@ pub fn same_papers(references: &[Reference]) -> Vec<usize> {
 
 /// The DOI, however it was written, or else the link.
 fn paper_key(reference: &Reference) -> Option<String> {
-    let doi = reference.doi.as_deref().or_else(|| {
+    let doi = reference.doi.as_deref().and_then(bare_doi).or_else(|| {
         let url = reference.url.as_deref()?;
-        url.to_ascii_lowercase().contains("doi.org/").then_some(url)
+        bare_doi(url.to_ascii_lowercase().split_once("doi.org/")?.1)
     });
-    if let Some(doi) = doi {
-        let doi = doi.trim().to_ascii_lowercase();
-        let bare = doi.split_once("doi.org/").map_or(&*doi, |(_, rest)| rest);
-        return Some(bare.strip_prefix("doi:").unwrap_or(bare).trim().to_string());
+    if doi.is_some() {
+        return doi;
     }
     let url = reference.url.as_deref()?.trim().trim_end_matches('/');
     (!url.is_empty()).then(|| url.to_string())
+}
+
+/// The DOI without its address or `doi:`. A blank one is no DOI.
+fn bare_doi(doi: &str) -> Option<String> {
+    let doi = doi.trim().to_ascii_lowercase();
+    let bare = doi.split_once("doi.org/").map_or(&*doi, |(_, rest)| rest);
+    let bare = bare.strip_prefix("doi:").unwrap_or(bare).trim();
+    (!bare.is_empty()).then(|| bare.to_string())
 }
 
 /// Checks the draft and saves the result as a report of kind `draft`, so that
@@ -132,7 +138,8 @@ pub async fn check_draft<T: Transport, P: Papers>(
     for (reference, &at) in references.iter().zip(&paper_of) {
         match papers_cited.get_mut(at) {
             Some(first) => {
-                first.doi = first.doi.take().or_else(|| reference.doi.clone());
+                let doi = first.doi.take().filter(|d| bare_doi(d).is_some());
+                first.doi = doi.or_else(|| reference.doi.clone());
                 first.url = first.url.take().or_else(|| reference.url.clone());
             }
             None => papers_cited.push(reference.clone()),
