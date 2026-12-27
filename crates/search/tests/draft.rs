@@ -416,3 +416,101 @@ fn a_list_is_found_without_a_heading_of_its_own() {
         assert!(parse_draft(text).refs.is_empty(), "{text}");
     }
 }
+
+#[test]
+fn finds_translated_and_decimal_reference_headings() {
+    for heading in [
+        "Referencias",
+        "REFERENCIAS BIBLIOGRÁFICAS",
+        "REFERÊNCIAS",
+        "DAFTAR\tPUSTAKA",
+        "Referensi",
+        "7.0 References",
+    ] {
+        let draft = parse_draft(&format!(
+            "It helps (Rao, 2024).\n{heading}\nRao, M. (2024). A study\nin two parts."
+        ));
+        assert_eq!(draft.refs.len(), 1, "{heading}");
+        assert_eq!(draft.lines[0].cites, [1], "{heading}");
+    }
+}
+
+#[test]
+fn numbered_entries_can_be_cited_by_author_or_number() {
+    let list = "[1]. Rao, M. (2024). First.\n[2]. Iyer, A., & Das, B. (2023). Second.";
+    assert_eq!(
+        cited("Rao (2024) agrees with [2] (Iyer & Das, 2023).", list),
+        [(vec![1, 2], vec![])]
+    );
+    assert_eq!(
+        cited(
+            "Rao et al. (2024) agree.",
+            "1. Rao, M., & Smith de Jong, A., (2024). First."
+        ),
+        [(vec![1], vec![])]
+    );
+    for list in [
+        "1. Rao, M. (2024). First.\n2. Rao, S. (2024). Second.",
+        "[1] Rao, M. (2024). First.\n[1] Das, S. (2023). Second.",
+        "[1] Rao, M. A study of 2024 trends. (2025).",
+        "[1] Rao, M. A retrospective (2024). Journal, 2025.",
+        "[1] Rao, M. (2024). First.\n[2] Rao, S., 2024. Second.",
+    ] {
+        assert_eq!(
+            cited("It holds (Rao, 2024).", list),
+            [(vec![], vec!["Rao, 2024".into()])]
+        );
+    }
+}
+
+#[test]
+fn keeps_wrapped_author_lists_with_the_first_author() {
+    let draft = parse_draft(
+        "Earlier (Das, 2022). Later (Rao et al., 2024). Unlisted (Roy, 2024).\n\
+         References\nDas, K. (2022). First.\nRao, M., Ali, K.,\n\nChen, A., &\n\
+         Roy, B. (2024). Second. 10.1000/b\nWang, J., & Fan, W.\n(2025). Third.",
+    );
+    assert_eq!(draft.refs.len(), 3);
+    assert!(draft.refs[0].dois.is_empty());
+    assert_eq!(draft.refs[1].dois, ["10.1000/b"]);
+    assert_eq!(draft.lines[1].cites, [2]);
+    assert_eq!(draft.lines[2].unmatched, ["Roy, 2024"]);
+}
+
+#[test]
+fn long_author_lists_and_compound_coauthors_stay_together() {
+    let list = format!(
+        "Rao, M., Al Karim, J.,\nDas, A., & Lee,\nS. (2024). First.\n\
+         Roy, A., {}& Smith, J. (2025). Second. 10.1000/b",
+        "Chen, A.,\n".repeat(35)
+    );
+    let draft = parse_draft(&format!(
+        "Both agree (Rao et al., 2024; Roy et al., 2025).\nReferences\n{list}"
+    ));
+    assert_eq!(draft.lines[0].cites, [1, 2]);
+    assert_eq!(draft.refs[1].dois, ["10.1000/b"]);
+}
+
+#[test]
+fn flattened_pages_need_multiple_reference_starts() {
+    let text = "The trials agree (Rao, 2024; Chen, 2023).\n\
+        Journal 12 (2026)  ReferencesRao, M. (2024). First.  Chen, S. (2023). Second.";
+    let draft = parse_draft(text);
+    assert_eq!(draft.refs.len(), 2);
+    assert_eq!(draft.lines[0].cites, [1, 2]);
+    assert!(
+        parse_draft("See ReferencesRao, M. (2024). First.")
+            .refs
+            .is_empty()
+    );
+}
+
+#[test]
+fn flattened_entries_can_follow_page_numbers_or_links() {
+    let draft = parse_draft(
+        "Earlier (Rao, 2024).\nReferencesRao, M. (2024). Journal, 125. Chen, S. (2023). \
+         Second. https://example.org/item  Roy, A. (2022). Third.",
+    );
+    assert_eq!(draft.refs.len(), 3);
+    assert_eq!(draft.refs[0].text, "Rao, M. (2024). Journal, 125.");
+}
