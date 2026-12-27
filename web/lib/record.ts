@@ -8,7 +8,7 @@ export type RecordLine = Line & { rests_on: string[]; suggestion?: Suggestion | 
 export type Record_ = { id: string; title: string; saved_run?: string | null; sources: RecordSource[]; claims: Claim[]; lines: RecordLine[] };
 export type Judged = { line: string; state: State; left: string[]; gone: string[]; because: string[] };
 export type Leaning = { source: string; falls: string[]; check: string[] };
-export type Place = { state: "stands" | "falls" | "check"; on: number; at: number };
+export type Place = { state: "stands" | "falls" | "check" | "not_checked"; on: number; at: number };
 
 const path = (id: string) => `/api/reports/${encodeURIComponent(id)}`;
 export const readRecord = (id: string) => call<Record_>(path(id));
@@ -41,12 +41,18 @@ export function asTower(report: Record_): Tower {
   return { papers, planks, bare: report.lines.filter((l) => !l.dropped && !cited(report, l).length).map((l) => l.text) };
 }
 
+/** The papers that change the most lines, and are still in. More than one when they are equal. */
+export function leansOn(report: Record_, leaning: Leaning[]): Leaning[] {
+  const live = leaning.filter((l) => l.falls.length + l.check.length > 0 && !report.sources.find((s) => s.id === l.source)?.crossed_out);
+  return live.filter((l) => l.falls.length === live[0].falls.length && l.check.length === live[0].check.length);
+}
+
 // Where each line lies: on the first paper that still backs it. A line that needs a look stays up, marked.
 export function places(report: Record_, tower: Tower, standing: Judged[]): Map<number, Place> {
   const height = new Map<number, number>();
   return new Map(tower.planks.map((plank) => {
     const judged = standing.find((s) => s.line === report.lines[plank.id - 1].id);
-    const state = judged?.state === "falls" ? "falls" : judged?.state === "check_again" ? "check" : "stands";
+    const state = judged?.state === "falls" ? "falls" : judged?.state === "check_again" ? "check" : judged?.state === "stands" ? "stands" : "not_checked";
     const left = plank.papers.find((id) => judged?.left.includes(report.sources[id - 1].id));
     const on = left ?? plank.papers[0], key = state === "falls" ? -on : on;
     const at = height.get(key) ?? 0;

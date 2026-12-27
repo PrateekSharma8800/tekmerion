@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { looking, type Notice, type State } from "@/lib/check";
 import type { Found } from "@/lib/draft";
-import { asTower, crossOut, numbers, places, readLeaning, readRecord, readStanding, type Judged, type Leaning, type Record_ } from "@/lib/record";
-import { Stage } from "./tower";
+import { asTower, crossOut, leansOn, numbers, places, readLeaning, readRecord, readStanding, type Judged, type Leaning, type Record_ } from "@/lib/record";
+import { and, Stage } from "./tower";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -21,6 +21,7 @@ type Got = { report: Record_; standing: Judged[]; leaning: Leaning[] };
 export default function RecordTower({ id }: { id: string }) {
   const [got, setGot] = useState<Got | null>(null);
   const [why, setWhy] = useState("");
+  const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
 
   const read = useCallback(async () => {
@@ -47,10 +48,11 @@ export default function RecordTower({ id }: { id: string }) {
 
   async function cross(sources: string[], off: boolean) {
     setBusy(true);
+    setFailed("");
     for (const source of sources) {
       const done = await crossOut(id, source, off);
       if (!done.ok) {
-        setWhy(done.why);
+        setFailed(done.why);
         break;
       }
     }
@@ -72,26 +74,36 @@ export default function RecordTower({ id }: { id: string }) {
     return `(${i + 1}) ${tower.papers.find((p) => p.id === i + 1)?.name ?? report.sources[i]?.title}`;
   };
   const out = new Set(tower.papers.filter((p) => source(p.id).crossed_out).map((p) => p.id));
-  const most = leaning[0] && leaning[0].falls.length + leaning[0].check.length ? leaning[0] : null;
+  // A paper that no line cites isn't in the tower, but it can be crossed out in the report.
+  const gone = report.sources.filter((s) => s.crossed_out), uncited = gone.length - out.size;
+  const most = leansOn(report, leaning), one = most.length === 1;
+  const stood = places(report, tower, standing);
   const toggle = (n: number) => { if (!busy) void cross([source(n).id], !source(n).crossed_out); };
 
   return (
     <section className="tower-result" aria-labelledby="stands-on">
       <h2 id="stands-on">
-        {most ? <>{report.title}: it leans most on <em>{named(most.source)}</em>.</> : <>{report.title}: no single paper changes a line.</>}
+        {!most.length ? <>{report.title}: no {gone.length ? "other" : "single"} paper changes a line.</>
+          : one ? <>{report.title}: it leans most on <em>{named(most[0].source)}</em>.</>
+          : most.length <= 3 ? <>{report.title}: it leans equally on <em>{and(most.map((m) => named(m.source)))}</em>.</>
+          : <>{report.title}: {most.length} papers hold up equally much.</>}
       </h2>
-      {most && <p className="tower-why">Without it, {most.falls.length} would fall and {most.check.length} would need a look.</p>}
+      {most.length > 0 && <p className="tower-why">Without {one ? "it" : "any one of them"}, {most[0].falls.length} would fall and {most[0].check.length} would need a look.</p>}
       {report.saved_run && <p className="tower-why">A saved run from {report.saved_run.slice(0, 10)}. It is not live.</p>}
-      {why && <p className="tower-say" role="alert">{why}</p>}
+      {(failed || why) && <p className="tower-say" role="alert">{failed || why}</p>}
 
       {tower.planks.length ? (
-        <Stage tower={tower} places={places(report, tower, standing)} out={out} weak={most ? [report.sources.findIndex((s) => s.id === most.source) + 1] : []}
+        <Stage tower={tower} places={stood} out={out} weak={most.map((m) => report.sources.findIndex((s) => s.id === m.source) + 1)}
           status={tower.papers.map((p) => ({ status: NOTICE[source(p.id).notice][0] }))} onToggle={toggle} />
       ) : <p className="tower-why">No line here cites a paper, so there is nothing to build.</p>}
+      {[...stood.values()].some((p) => p.state === "not_checked") && <p className="tower-key"><span aria-hidden="true" />Not checked: we can’t say yet that these papers back these lines.</p>}
 
       <div className="tower-now">
-        <p role="status">{out.size ? <b>{out.size} {out.size === 1 ? "paper" : "papers"} crossed out in your report.</b> : "Tap a paper to cross it out in your report."}</p>
-        {out.size > 0 && <button type="button" disabled={busy} onClick={() => void cross([...out].map((n) => source(n).id), false)}>Put everything back</button>}
+        <p role="status">
+          {gone.length ? <b>{gone.length} {gone.length === 1 ? "paper" : "papers"} crossed out in your report.</b> : "Tap a paper to cross it out in your report."}
+          {uncited > 0 && ` No line cites ${uncited === gone.length ? (uncited === 1 ? "it" : "them") : `${uncited} of them`}.`}
+        </p>
+        {gone.length > 0 && <button type="button" disabled={busy} onClick={() => void cross(gone.map((s) => s.id), false)}>Put everything back</button>}
       </div>
 
       <div className="tower-lists">
