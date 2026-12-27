@@ -1,6 +1,8 @@
 //! A saved draft is checked against the papers it cites. The AI and the web
 //! are fake.
 
+mod common;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,6 +12,7 @@ use app::{Alerts, Jobs, Limits, Setup, router};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::pdf;
 use http_body_util::BodyExt;
 use search::{Fetch, Page};
 use serde_json::{Value, json};
@@ -343,4 +346,202 @@ async fn what_was_checked_before_a_limit_is_kept() {
     assert_eq!(stands(&p), 7);
     let web = p.web.lock().unwrap().join(" ");
     assert!(web.contains("open6") && !web.contains("open0"), "{web}");
+}
+
+/// A paper with these rows, one under the other.
+fn paper(rows: &[&str]) -> Vec<u8> {
+    let rows: String = (0..)
+        .zip(rows)
+        .map(|(n, row)| format!("1 0 0 1 50 {} Tm ({row}) Tj ", 700 - n * 20))
+        .collect();
+    pdf(&format!("BT /F1 12 Tf {rows} ET"), "")
+}
+
+/// Sends the form with the PDF, and `sure` if the user said so.
+async fn add(
+    p: &Program,
+    cookie: &str,
+    path: &str,
+    file: &[u8],
+    sure: bool,
+) -> (StatusCode, Value) {
+    let mut body = Vec::new();
+    if sure {
+        body.extend(b"--x\r\nContent-Disposition: form-data; name=\"sure\"\r\n\r\ntrue\r\n");
+    }
+    body.extend(
+        b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\r\n",
+    );
+    body.extend(file);
+    body.extend(b"\r\n--x--\r\n");
+    let request = Request::post(path)
+        .header("cookie", cookie)
+        .header("content-type", "multipart/form-data; boundary=x")
+        .body(Body::from(body))
+        .unwrap();
+    let reply = p.router.clone().oneshot(request).await.unwrap();
+    let status = reply.status();
+    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+#[tokio::test]
+async fn an_added_pdf_settles_the_lines_that_wait_for_it() {
+    let file = File::new("check-pdf");
+    let p = open(&file.0, true, 1_000_000);
+    let (me, cookie) = person(&p.store, "me@test.in");
+    let lines: [(&str, &[usize]); 3] = [
+        ("Scores went up [1].", &[0]),
+        ("Everyone loved it [1].", &[0]),
+        ("Scores went up [2].", &[1]),
+    ];
+    let dois = ["10.1/closed", "10.1/shut"].map(String::from);
+    let id = save(&p, &cookie, &lines, &dois).await;
+    let check = format!("/api/reports/{id}/check");
+    let (_, job) = send(&p, &cookie, "POST", &check, Value::Null).await;
+    ended(&p, &cookie, &job).await;
+    use State::{Falls, NotChecked, Stands};
+    assert_eq!(states(&p, &id), [NotChecked; 3]);
+
+    let path = format!("/api/reports/{id}/sources/s1/pdf");
+    let whole = paper(&["doi:10.1/closed", QUOTE, "References", "1. A book"]);
+    let (_, stranger) = person(&p.store, "other@test.in");
+    let (status, _) = add(&p, &stranger, &path, &whole, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    p.ai.lock().unwrap().clear();
+    p.web.lock().unwrap().clear();
+
+    let (status, job) = add(&p, &cookie, &path, &whole, false).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = ended(&p, &cookie, &job).await;
+    assert_eq!(
+        (&job["state"], &job["kind"]),
+        (&json!("done"), &json!("pdf"))
+    );
+    assert_eq!(job["message"], "The PDF backs l1. The PDF doesn't back l2.");
+    assert!(
+        job["tokens"].as_i64().unwrap() > 0,
+        "it counts as any other job"
+    );
+    assert_eq!(states(&p, &id), [Stands, Falls, NotChecked]);
+    assert_eq!(p.store.get(&id).unwrap().claims[0].quote, QUOTE);
+    let asked = p.ai.lock().unwrap().join(" ");
+    assert!(!asked.contains("Scores went up [2]"), "only its own lines");
+    // Only the lookup for retractions, from when the draft was saved, may still be going.
+    let web = p.web.lock().unwrap().clone();
+    let others: Vec<_> = web.iter().filter(|u| !u.contains("crossref")).collect();
+    assert!(others.is_empty(), "no library is asked: {others:?}");
+
+    // The log says where the words are from, and still leads to the report.
+    let log = p.store.log(&id).unwrap();
+    let from = log
+        .iter()
+        .position(|e| e.detail.to_string().contains("Added a PDF of s1"));
+    let quote = log.iter().position(|e| e.action == "quote_added");
+    assert!(from.is_some() && from < quote);
+    let saved = p.store.save_run(&id).unwrap();
+    assert!(p.store.open_run_for(&me, &saved, Who::User).is_ok());
+
+    // Nothing is left to check, and a paper that isn't there can't be added.
+    for (source, want) in [
+        ("s1", StatusCode::BAD_REQUEST),
+        ("s9", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/api/reports/{id}/sources/{source}/pdf");
+        assert_eq!(add(&p, &cookie, &path, &whole, true).await.0, want);
+    }
+}
+
+#[tokio::test]
+async fn a_pdf_that_may_be_wrong_or_cut_short_makes_no_line_fall() {
+    let file = File::new("check-wrong-pdf");
+    let p = open(&file.0, true, 1_000_000);
+    let (me, cookie) = person(&p.store, "me@test.in");
+    let lines: [(&str, &[usize]); 1] = [("Everyone loved it [1].", &[0])];
+    let id = save(&p, &cookie, &lines, &["10.1/closed".into()]).await;
+    let path = format!("/api/reports/{id}/sources/s1/pdf");
+
+    // Another paper: the user is asked, and nothing is sent or saved.
+    let other = paper(&["A paper about something else", QUOTE]);
+    let before = p.store.get(&id).unwrap().claims;
+    let (status, why) = add(&p, &cookie, &path, &other, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{why}");
+    assert!(why["error"].as_str().unwrap().contains("right one"));
+    assert!(p.ai.lock().unwrap().is_empty());
+    assert!(p.store.jobs_for(&me).unwrap().is_empty());
+    assert_eq!(p.store.get(&id).unwrap().claims, before);
+    let log = p.store.log(&id).unwrap();
+    // The lookup for retractions may add a row of its own meanwhile.
+    let new: Vec<_> = log.iter().filter(|e| e.action == "step").collect();
+    assert!(new.is_empty(), "{new:?}");
+
+    // They say yes. It has no reference list, so it may be only some pages.
+    let (status, job) = add(&p, &cookie, &path, &other, true).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = ended(&p, &cookie, &job).await;
+    assert_eq!(job["message"], "Still couldn't check l1.");
+    assert_eq!(states(&p, &id), [State::NotChecked]);
+
+    let (status, why) = add(&p, &cookie, &path, b"hello", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+
+    // A crossed out paper, and a report that isn't a draft.
+    p.store.cross_out(&id, "s1", true, Who::User).unwrap();
+    let (status, why) = add(&p, &cookie, &path, &other, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        why["error"].as_str().unwrap().contains("crossed out"),
+        "{why}"
+    );
+    let question = p
+        .store
+        .create_for(&me, Kind::Question, "Why?", Who::User)
+        .unwrap();
+    let path = format!("/api/reports/{}/sources/s1/pdf", question.id);
+    let (status, why) = add(&p, &cookie, &path, &other, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        why["error"].as_str().unwrap().contains("only to a draft"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn an_added_pdf_is_not_kept_for_later() {
+    let file = File::new("check-pdf-later");
+    // Enough to find the words, but not to review them.
+    let p = open(&file.0, true, TOKENS as i64);
+    let (me, cookie) = person(&p.store, "me@test.in");
+    let lines: [(&str, &[usize]); 1] = [("Scores went up [1].", &[0])];
+    let id = save(&p, &cookie, &lines, &["10.1/closed".into()]).await;
+    let path = format!("/api/reports/{id}/sources/s1/pdf");
+    let whole = paper(&["doi:10.1/closed", QUOTE, "References"]);
+    let (_, job) = add(&p, &cookie, &path, &whole, false).await;
+    let job = ended(&p, &cookie, &job).await;
+    assert_eq!(job["state"], "paused", "{job}");
+    let resume = format!("/api/runs/{}/resume", job["id"].as_str().unwrap());
+    let (status, why) = send(&p, &cookie, "POST", &resume, Value::Null).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        why["error"].as_str().unwrap().contains("add it again"),
+        "{why}"
+    );
+
+    // The program stopped while one was waiting.
+    let kind = server::JobKind::Pdf;
+    let job = p.store.start_job(&me, kind, "Mine", Some(&id)).unwrap();
+    p.jobs.recover().unwrap();
+    let job = p.store.job(&job.id).unwrap();
+    assert_eq!(job.state, server::JobState::Failed);
+    assert!(job.message.unwrap().contains("Add it again"));
+
+    // Without a paid AI nothing goes to one.
+    let p = open(&file.0, false, 1_000_000);
+    let (status, why) = add(&p, &cookie, &path, &whole, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        why["error"].as_str().unwrap().contains("private draft"),
+        "{why}"
+    );
+    assert!(p.ai.lock().unwrap().is_empty());
 }

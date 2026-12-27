@@ -1,6 +1,7 @@
 //! Puts the backend, the agents and the search together. The routes are in the
 //! README in this folder.
 
+mod added;
 mod alerts;
 mod check;
 mod daily;
@@ -10,17 +11,20 @@ mod jobs;
 mod limits;
 mod mail;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use agents::{Run, Transport};
+use axum::body::Bytes;
 use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Html;
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use search::{Fetch, MAX_DRAFT_BYTES};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use server::{Body, Error, Job, News, Result, Store, User, run as blocking};
 use tekmerion_core::{NewDraft, Problem, Report};
 use tokio::sync::mpsc::Sender;
@@ -28,7 +32,7 @@ use tokio::sync::mpsc::Sender;
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
 pub use file::{MAX_FILE_MEMORY, READ_FILE, READ_PDF, read_file, read_pdf};
-pub use jobs::{Included, Jobs, Setup};
+pub use jobs::{Adding, Included, Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};
 
@@ -54,6 +58,10 @@ where
         .route("/api/reports/{report}/check", post(check_draft::<T, H>))
         .route("/api/reports/{report}/second", post(second::<T, H>))
         .route("/api/reports/{report}/included", get(included::<T, H>))
+        .route(
+            "/api/reports/{report}/sources/{source}/pdf",
+            post(add_pdf::<T, H>).layer(DefaultBodyLimit::max(MAX_DRAFT_BYTES + 10_000)),
+        )
         .route("/api/drafts", post(save_draft::<T, H>))
         .route("/api/drafts/text", post(save_text::<T, H>))
         .route(
@@ -207,16 +215,12 @@ where
     ))
 }
 
-/// A form with the fields `file`, and if the user wants `title` and `replaces`.
-async fn save_file<T, H>(
-    State(jobs): App<T, H>,
-    Extension(me): Me,
-    mut form: Multipart,
-) -> Result<(StatusCode, Json<Report>)>
-where
-    T: Transport + 'static,
-    H: Fetch + 'static,
-{
+/// Reads a form with one `file` and some of the `known` text fields. Answers
+/// with the text fields, the name of the file and what is in it.
+async fn read_form(
+    form: &mut Multipart,
+    known: &[&str],
+) -> Result<(HashMap<String, String>, String, Bytes)> {
     let too_large = || Problem::Invalid("the file is larger than 10 MB".into());
     let bad = |e: MultipartError| {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
@@ -224,14 +228,15 @@ where
         }
         Problem::Invalid("the form could not be read".into())
     };
-    let (mut title, mut replaces, mut file) = (None, None, None);
+    let (mut fields, mut file) = (HashMap::new(), None);
     while let Some(field) = form.next_field().await.map_err(bad)? {
-        match field.name() {
-            Some("title") => title = Some(field.text().await.map_err(bad)?),
-            Some("replaces") => replaces = Some(field.text().await.map_err(bad)?),
-            Some("file") => {
+        match field.name().map(str::to_string) {
+            Some(name) if name == "file" => {
                 let name = field.file_name().unwrap_or_default().to_string();
                 file = Some((name, field.bytes().await.map_err(bad)?));
+            }
+            Some(name) if known.contains(&name.as_str()) => {
+                fields.insert(name, field.text().await.map_err(bad)?);
             }
             other => {
                 let why = format!("the form has a field we don't know: {other:?}");
@@ -243,11 +248,49 @@ where
     if bytes.len() > MAX_DRAFT_BYTES {
         return Err(too_large().into());
     }
+    Ok((fields, name, bytes))
+}
+
+/// A form with the field `file`, and `sure` = `true` once the user has said that
+/// it is the right paper.
+async fn add_pdf<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    Path((report, source)): Path<(String, String)>,
+    mut form: Multipart,
+) -> Result<Response>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    let (fields, _, bytes) = read_form(&mut form, &["sure"]).await?;
+    let sure = fields.get("sure").is_some_and(|s| s == "true");
+    Ok(match jobs.add_pdf(me, report, source, bytes, sure).await? {
+        Adding::Started(job) => started(job).into_response(),
+        Adding::NotSure => {
+            let why = "this PDF doesn't look like the paper you cite. Is it the right one?";
+            (StatusCode::CONFLICT, Json(json!({ "error": why }))).into_response()
+        }
+    })
+}
+
+/// A form with the fields `file`, and if the user wants `title` and `replaces`.
+async fn save_file<T, H>(
+    State(jobs): App<T, H>,
+    Extension(me): Me,
+    mut form: Multipart,
+) -> Result<(StatusCode, Json<Report>)>
+where
+    T: Transport + 'static,
+    H: Fetch + 'static,
+{
+    let (mut fields, name, bytes) = read_form(&mut form, &["title", "replaces"]).await?;
     let mut new = jobs.files().read(&me, bytes).await?;
-    new.title = title
+    new.title = fields
+        .remove("title")
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| name.rsplit_once('.').map_or(&*name, |(n, _)| n).to_string());
-    new.replaces = replaces.filter(|id| !id.is_empty());
+    new.replaces = fields.remove("replaces").filter(|id| !id.is_empty());
     Ok((StatusCode::CREATED, Json(jobs.save_draft(me, new).await?)))
 }
 

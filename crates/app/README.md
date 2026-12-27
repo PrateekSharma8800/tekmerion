@@ -24,6 +24,7 @@ A run is work the agents do for a user. All of these need a session (see `crates
 | `DELETE /api/runs/{run}`: stops it and deletes it. A report it wrote stays | |
 | `POST /api/reports/{report}/repairs`: find new proof for the fallen lines | |
 | `POST /api/reports/{report}/check`: check a saved draft against the papers it cites | |
+| `POST /api/reports/{report}/sources/{source}/pdf`: check the lines that wait for one paper against the user's own PDF of it | a form with `file`, and `sure` |
 | `POST /api/reports/{report}/second`: look for a second paper for the lines that have only one | |
 | `GET /api/reports/{report}/included`: which papers may already count another one | |
 
@@ -111,6 +112,17 @@ If a review already counted a study, a line that cites both rests on one thing. 
 - It saves after every 5 papers. After a limit or a restart, `resume` goes on with what is left. The user can also start it again later: only what is still open is read.
 - "The paper doesn't say this" is said only when the whole paper was read. If only the abstract was free, the line stays `not_checked`.
 - Only the DOI and the link of a paper go to the libraries (OpenAlex, PubMed Central, arXiv) and to the publisher. The draft's words go only to the two AI providers.
+
+## Adding a PDF of a paper we couldn't open
+
+When a line is still `not_checked` after a check, the user may have the paper. `POST /api/reports/{report}/sources/{source}/pdf` takes it as a form (`FormData` in the browser) with the field `file`, up to 10 MB. It starts a run of kind `pdf`, which checks only the lines that wait for that paper. At the end `message` names them: "The PDF backs l1. The PDF doesn't back l2. Still couldn't check l4."
+
+- **409 means that the file doesn't look like the cited paper.** Neither its DOI nor most of the words in the reference are on its first pages. Nothing was sent or saved. Ask the user, and if they say it is the right one, send the same form again with `sure` = `true`.
+- "The PDF doesn't back" is said only if the file has a reference list, as a whole paper does. Otherwise it may be only the first pages, and the line stays `not_checked`.
+- The log says that the words came from a PDF that the user added.
+- The PDF is not kept, and is used for this report only. If the run stops, because of a limit or a restart, `resume` answers 400 and the user adds the file again.
+- Its text goes to the two AI providers, so this needs `TEKMERION_PRIVATE_AI=1` too. No library or publisher is asked.
+- It is read in a process of its own, like a draft. A scan without text gets a 400.
 
 ## Checking again after a report is done
 

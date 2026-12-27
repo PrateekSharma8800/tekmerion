@@ -83,7 +83,6 @@ impl Files {
         read.map_err(Problem::Invalid)
     }
 
-    #[expect(dead_code)]
     pub(crate) async fn read_pdf(&self, user: &User, file: Bytes) -> Result<String, Problem> {
         let out = self.run_isolated(user, READ_PDF, &file).await?;
         let read: Result<String, String> = serde_json::from_slice(&out)

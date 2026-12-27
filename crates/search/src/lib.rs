@@ -29,7 +29,7 @@ pub use includes::{
 };
 pub use library::{Library, Opened};
 pub use paper::{Kind, Paper};
-pub use quote::Text;
+pub use quote::{Text, plain};
 pub use researcher::Researcher;
 pub use retraction::{Crossref, MANY, Status, Why};
 pub use text::read;
