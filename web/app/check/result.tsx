@@ -6,6 +6,8 @@ import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
 } from "../../lib/record";
+import { exportText } from "../../lib/decide";
+import { Dropped, Export, Unsettled } from "./decide";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -95,6 +97,8 @@ export default function Result({ id }: { id: string }) {
       {why && <p className="check-why" role="alert">{why}</p>}
       {changes && <Since changes={changes} report={report} />}
 
+      <Unsettled report={report} busy={busy} change={change} />
+
       <div className="check-tabs" role="group" aria-label="Which lines">
         {[false, true].map((whole) => (
           <button key={String(whole)} type="button" aria-pressed={all === whole} onClick={() => setAll(whole)}>
@@ -111,6 +115,8 @@ export default function Result({ id }: { id: string }) {
           {finding && <p role="status">{finding}</p>}
         </div>
       )}
+
+      <Dropped report={report} busy={busy} change={change} />
 
       <h3>Sources</h3>
       <ul>
@@ -138,6 +144,8 @@ export default function Result({ id }: { id: string }) {
           {included.unchecked.map((u) => <small key={u.source}>{named(u.source)} could not be checked for this: {u.why}</small>)}
         </div>
       )}
+
+      <Export key={exportText(report, standing)} report={report} standing={standing} />
     </article>
   );
 }

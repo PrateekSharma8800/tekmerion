@@ -38,3 +38,6 @@
 .check fieldset { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; border: 0; }
 .check .check-pick { grid-template-columns: 24px 1fr; align-items: center; min-height: 44px; color: var(--s-ink); font-size: 14px; }
 .sx.check .check-pick input { width: 20px; min-height: 20px; padding: 0; }
+.check-preview { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; }
+.sx.check .check-pick input { flex: none; }
+.sx.check .check-card .check-go { margin-top: 8px; }
