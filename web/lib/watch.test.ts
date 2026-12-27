@@ -34,3 +34,8 @@ test("a run is added only when it changed, and a repair stands out", () => {
   const both = addRun(seen, { ...run, state: { working: "search" }, targets: ["p"], repair: ["l1"] });
   assert.deepEqual(fromRuns(both).map((s) => [s.who, s.alarm]), [[["Planner"], false], [["Discovery", "Extractor"], true]]);
 });
+
+test("only Discovery's notes are called a search", () => {
+  const steps = fromLog([row("Discovery", "step", "Searched arXiv: 0 papers"), row("Extractor", "step", "s3 was found but not used: it would not open")]);
+  assert.deepEqual(steps.map((s) => s.headline), ["Searched", "Couldn’t use 1 paper"]);
+});

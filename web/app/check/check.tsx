@@ -164,7 +164,7 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
 
   return (
     <>
-    <Steps steps={fromRuns(seen)} live />
+    <Steps steps={fromRuns(seen)} live working={job?.state === "queued" || job?.state === "working"} />
     <div className="check-card">
       {why && <p className="check-why" role="alert">{why}</p>}
       {(!job || job.state === "queued" || job.state === "working") && !why && <p role="status">The agents are working. This can take a few minutes.</p>}

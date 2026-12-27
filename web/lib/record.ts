@@ -5,7 +5,7 @@ import { shortName, type Paper, type Tower } from "./tower.ts";
 export type RecordSource = Source & { authors: string[]; year: number | null; includes: string[]; crossed_out: boolean };
 export type Suggestion = { text: string; claims: string[] };
 export type RecordLine = Line & { rests_on: string[]; suggestion?: Suggestion | null };
-export type Record_ = { id: string; title: string; sources: RecordSource[]; claims: Claim[]; lines: RecordLine[] };
+export type Record_ = { id: string; title: string; saved_run?: string | null; sources: RecordSource[]; claims: Claim[]; lines: RecordLine[] };
 export type Judged = { line: string; state: State; left: string[]; gone: string[]; because: string[] };
 export type Leaning = { source: string; falls: string[]; check: string[] };
 export type Place = { state: "stands" | "falls" | "check"; on: number; at: number };

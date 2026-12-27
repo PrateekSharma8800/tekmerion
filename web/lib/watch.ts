@@ -33,7 +33,6 @@ const SAYS: Record<string, (count: number) => string> = {
   line_dropped: (c) => `Dropped ${n(c, "line")}`,
   line_put_back: (c) => `Put back ${n(c, "line")}`,
   saved_run_opened: () => "Opened the saved run",
-  step: () => "Searched",
 };
 
 /** Rows next to each other by the same agent doing the same thing are one step. */
@@ -49,9 +48,11 @@ export function fromLog(log: Entry[]): Step[] {
     const details = group.map((e) => (typeof e.detail === "string" ? { text: e.detail } : (e.detail ?? {}) as Detail));
     const retracted = action === "source_checked" ? details.filter((d) => d.notice === "retracted") : [];
     const items = (retracted.length ? retracted : details).flatMap((d) => d.quote || d.text || d.title || []);
+    // A "step" row is a note. Only Discovery's say what it searched for.
+    const note = who === "Discovery" ? "Searched" : who === "Extractor" ? `Couldn’t use ${n(group.length, "paper")}` : "Left a note";
     return {
       who: [who === "user" ? "You" : who],
-      headline: retracted.length ? `Found ${n(retracted.length, "retracted paper")}` : (SAYS[action]?.(group.length) ?? action.replaceAll("_", " ")),
+      headline: retracted.length ? `Found ${n(retracted.length, "retracted paper")}` : (action === "step" ? note : (SAYS[action]?.(group.length) ?? action.replaceAll("_", " "))),
       items: action === "report_created" ? [] : [...new Set(items)],
       alarm: retracted.length > 0 || action === "crossed_out" || action === "suggestion_set",
     };
