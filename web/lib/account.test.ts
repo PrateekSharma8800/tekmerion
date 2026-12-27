@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { getSession, NO_SERVER, signIn, signOut, signUp } from "./account.ts";
+import { getSession, googleWhy, NO_SERVER, signIn, signOut, signUp } from "./account.ts";
 
 const real = globalThis.fetch;
 afterEach(() => {
@@ -56,4 +56,11 @@ test("signing out is done only when the backend says so", async () => {
   assert.equal(asked[0].method, "DELETE");
   backend(500, "oops");
   assert.equal(await signOut(), NO_SERVER);
+});
+
+test("each word Google sign-in comes back with is explained, and any other says nothing", () => {
+  assert.match(googleWhy("?google=taken"), /already has an account with a password/);
+  for (const word of ["cancelled", "busy", "failed"]) assert.ok(googleWhy(`?google=${word}`));
+  assert.equal(googleWhy("?google=toString"), "");
+  assert.equal(googleWhy(""), "");
 });

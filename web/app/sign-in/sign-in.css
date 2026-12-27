@@ -23,3 +23,5 @@
 .sx.account main .account-password button { min-height: 48px; min-width: 72px; padding: 0 14px; border-radius: 16px; font-size: 14px; }
 .account-off { display: grid; gap: 8px; font-size: 14px; }
 .sx.account main .account-next { display: grid; place-items: center; min-height: 52px; border-radius: 26px; background: var(--s-green); color: #fff; font-weight: 600; text-decoration: none; }
+.sx .account-or { color: var(--s-soft); font-size: 13px; }
+.sx.account main .account-google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 1px solid var(--s-edge); border-radius: 26px; background: var(--s-card2); color: var(--s-ink); font-weight: 600; text-decoration: none; }
