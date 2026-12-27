@@ -49,3 +49,6 @@
 .watch-agents small { font-weight: 400; }
 .watch-play { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .sx.check .watch-play input { flex: 1; min-width: 140px; min-height: 44px; padding: 0; accent-color: var(--s-green); }
+.check-preview { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; }
+.sx.check .check-pick input { flex: none; }
+.sx.check .check-card .check-go { margin-top: 8px; }
