@@ -74,7 +74,7 @@ export function summarize(report: Report, standing: Standing[]) {
 export type Counts = Record<State, number>;
 export type Overview = { id: string; kind: "draft" | "question"; title: string; created_at: string; before: string | null; lines: Counts };
 export type Changes = {
-  lines: { line: string; words: "new" | "changed" | "same"; state_before: State | null; state: State }[];
+  lines: { line: string; words: "new" | "changed" | "same"; moved?: boolean; state_before: State | null; state: State }[];
   lines_gone: { id: string; text: string }[];
   sources_new: string[];
   sources_gone: { id: string; text: string }[];

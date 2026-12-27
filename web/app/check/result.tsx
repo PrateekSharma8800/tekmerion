@@ -152,7 +152,7 @@ function Since({ changes, report }: { changes: Changes; report: Record_ }) {
       <ul>
         {changes.lines.map((c) => (
           <li key={c.line}>
-            Line {number(c.line)}: {c.words === "new" ? "new" : c.words === "changed" ? "new words" : "same words"}
+            Line {number(c.line)}: {c.words === "new" ? "new" : c.words === "changed" ? "new words" : c.moved ? "moved" : "same words"}{c.words === "changed" && c.moved && ", moved"}
             {c.state_before && c.state_before !== c.state ? `, was “${STATE[c.state_before]}”, now “${STATE[c.state]}”` : `, ${STATE[c.state]}`}
           </li>
         ))}

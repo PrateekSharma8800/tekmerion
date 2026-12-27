@@ -10,6 +10,14 @@ use crate::{Line, Report, Source, State};
 /// How much of its words two lines must share to be one line in new words, out
 /// of 100.
 const ALIKE: usize = 60;
+/// Minimum coverage (out of 100) of the shorter line's rarer words, and minimum
+/// rarer-word Dice score (out of 100), to pair heavily rewritten lines.
+const RARE_MIN_COV: usize = 75;
+const RARE_MIN_DICE: usize = 45;
+const RARE_MIN_SHARED: usize = 3;
+/// Past this product of unmatched lines, use an inverted index over rarer words
+/// instead of checking every pair.
+const EXACT_PAIR_BUDGET: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
@@ -35,6 +43,9 @@ pub struct LineChange {
     pub sources_new: Vec<String>,
     /// Ids, in the earlier version, of papers it no longer cites.
     pub sources_gone: Vec<String>,
+    /// True when the line had to move out of relative order (minimal set).
+    #[serde(default)]
+    pub moved: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,8 +65,9 @@ pub struct Gone {
 }
 
 impl Report {
-    /// A line that says the same, on the same papers, and stands the same is
-    /// left out. New numbers for the same papers are not a change.
+    /// A line that says the same, on the same papers, in the same relative
+    /// order, and stands the same is left out. New numbers for the same papers
+    /// are not a change.
     pub fn changes_since(&self, old: &Report) -> Changes {
         let papers = same_papers(self, old);
         let mut ids = HashMap::new();
@@ -64,7 +76,8 @@ impl Report {
             lines.map(|l| words(&l.text, &mut ids)).collect()
         };
         let (new_words, old_words) = (read(self), read(old));
-        let pairs = same_lines(&new_words, &old_words);
+        let pairs = same_lines(&new_words, &old_words, ids.len());
+        let moved = moved_flags(&pairs);
 
         let (now, before) = (self.judge(), old.judge());
         let mut lines = Vec::new();
@@ -92,8 +105,10 @@ impl Report {
                 state: now[n].state,
                 sources_new: cites.into_iter().map(String::from).collect(),
                 sources_gone: cited_before.into_iter().map(String::from).collect(),
+                moved: moved[n],
             };
             let as_it_was = change.words == Words::Same
+                && !change.moved
                 && change.state_before == Some(change.state)
                 && change.sources_new.is_empty()
                 && change.sources_gone.is_empty();
@@ -202,9 +217,10 @@ fn words(line: &str, ids: &mut HashMap<String, usize>) -> Vec<usize> {
         .collect()
 }
 
-/// For each new line, the place of the old line it was. First the lines with
-/// the same words, then the ones most alike.
-fn same_lines(new: &[Vec<usize>], old: &[Vec<usize>]) -> Vec<Option<usize>> {
+/// For each new line, the place of the old line it was. First exact matches,
+/// then lines that are clearly alike (plain Dice or shared rarer words), then
+/// a single unmatched line standing between the same two matched neighbours.
+fn same_lines(new: &[Vec<usize>], old: &[Vec<usize>], vocab: usize) -> Vec<Option<usize>> {
     let mut places: HashMap<&[usize], VecDeque<usize>> = HashMap::new();
     for (o, words) in old.iter().enumerate() {
         places.entry(words).or_default().push_back(o);
@@ -214,40 +230,200 @@ fn same_lines(new: &[Vec<usize>], old: &[Vec<usize>]) -> Vec<Option<usize>> {
         .map(|words| places.get_mut(words.as_slice())?.pop_front())
         .collect();
 
-    let sorted = |all: &[Vec<usize>]| -> Vec<Vec<usize>> {
-        let sort = |words: &Vec<usize>| {
-            let mut words = words.clone();
-            words.sort_unstable();
-            words
-        };
-        all.iter().map(sort).collect()
-    };
-    let (new, old) = (sorted(new), sorted(old));
     let mut taken = vec![false; old.len()];
     pairs.iter().flatten().for_each(|&o| taken[o] = true);
-    let mut alike = Vec::new();
-    for (n, a) in new.iter().enumerate().filter(|(n, _)| pairs[*n].is_none()) {
-        for (o, b) in old.iter().enumerate().filter(|(o, _)| !taken[*o]) {
-            // Twice the shared words out of the words of both.
+
+    let free_new: Vec<usize> = (0..new.len()).filter(|&n| pairs[n].is_none()).collect();
+    let free_old: Vec<usize> = (0..old.len()).filter(|&o| !taken[o]).collect();
+
+    if !free_new.is_empty() && !free_old.is_empty() {
+        let df_old = doc_freq(old, vocab);
+        let df_new = doc_freq(new, vocab);
+        let rare_cap = (old.len().max(new.len()) / 10).clamp(1, 200);
+        let is_rare = |w: usize| df_old[w] <= rare_cap && df_new[w] <= rare_cap;
+
+        let sorted = |all: &[Vec<usize>]| -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+            let mut full = Vec::with_capacity(all.len());
+            let mut rare = Vec::with_capacity(all.len());
+            for words in all {
+                let mut s = words.clone();
+                s.sort_unstable();
+                let mut r: Vec<usize> = s.iter().copied().filter(|&w| is_rare(w)).collect();
+                r.dedup();
+                full.push(s);
+                rare.push(r);
+            }
+            (full, rare)
+        };
+        let (new_s, new_r) = sorted(new);
+        let (old_s, old_r) = sorted(old);
+
+        let mut alike = Vec::new();
+        let score_pair = |n: usize, o: usize| -> Option<usize> {
+            let (a, b) = (&new_s[n], &old_s[o]);
             let both = a.len() + b.len();
-            if 200 * a.len().min(b.len()) < ALIKE * both {
+            let all_dice = if 200 * a.len().min(b.len()) >= ALIKE * both {
+                200 * shared(a, b) / both.max(1)
+            } else {
+                0
+            };
+            if all_dice >= ALIKE {
+                return Some(1000 + all_dice);
+            }
+            let (ra, rb) = (&new_r[n], &old_r[o]);
+            let min_r = ra.len().min(rb.len());
+            if min_r >= RARE_MIN_SHARED {
+                let both_r = ra.len() + rb.len();
+                let sr = shared(ra, rb);
+                if sr >= RARE_MIN_SHARED
+                    && sr * 100 >= RARE_MIN_COV * min_r
+                    && 200 * sr >= RARE_MIN_DICE * both_r
+                {
+                    return Some(200 * sr / both_r.max(1));
+                }
+            }
+            None
+        };
+
+        if free_new.len().saturating_mul(free_old.len()) <= EXACT_PAIR_BUDGET {
+            for &n in &free_new {
+                for &o in &free_old {
+                    if let Some(score) = score_pair(n, o) {
+                        alike.push((score, n, o));
+                    }
+                }
+            }
+        } else {
+            // Skip ubiquitous words so 2,000-line drafts stay fast.
+            let idx_cap = (old.len() / 5).clamp(20, 200);
+            let mut inv: Vec<Vec<usize>> = vec![Vec::new(); vocab];
+            for &o in &free_old {
+                let mut prev = None;
+                for &w in &old_s[o] {
+                    if prev != Some(w) && df_old[w] <= idx_cap {
+                        inv[w].push(o);
+                    }
+                    prev = Some(w);
+                }
+            }
+            let mut seen = vec![0u32; old.len()];
+            let mut stamp = 0u32;
+            let mut cands = Vec::new();
+            for &n in &free_new {
+                stamp = stamp.wrapping_add(1);
+                if stamp == 0 {
+                    seen.fill(0);
+                    stamp = 1;
+                }
+                cands.clear();
+                let mut prev = None;
+                for &w in &new_s[n] {
+                    if prev != Some(w) && df_old[w] <= idx_cap {
+                        for &o in &inv[w] {
+                            if seen[o] != stamp {
+                                seen[o] = stamp;
+                                cands.push(o);
+                            }
+                        }
+                    }
+                    prev = Some(w);
+                }
+                for &o in &cands {
+                    if let Some(score) = score_pair(n, o) {
+                        alike.push((score, n, o));
+                    }
+                }
+            }
+        }
+
+        // The most alike first. Between equals, the closer line, then earlier.
+        alike.sort_by_key(|&(score, n, o)| (std::cmp::Reverse(score), n.abs_diff(o), n));
+        for (_, n, o) in alike {
+            if pairs[n].is_none() && !taken[o] {
+                pairs[n] = Some(o);
+                taken[o] = true;
+            }
+        }
+    }
+
+    // Finally, pair a single unmatched old line with a single unmatched new line
+    // standing between the exact same matched left and right neighbours.
+    let mut old_to_new: Vec<Option<usize>> = vec![None; old.len()];
+    for (n, opt_o) in pairs.iter().enumerate() {
+        if let Some(o) = opt_o {
+            old_to_new[*o] = Some(n);
+        }
+    }
+    if old.len() >= 3 && new.len() >= 3 {
+        for o in 1..old.len() - 1 {
+            if taken[o] {
                 continue;
             }
-            let score = 200 * shared(a, b) / both.max(1);
-            if score >= ALIKE {
-                alike.push((score, n, o));
+            if let (Some(nl), Some(nr)) = (old_to_new[o - 1], old_to_new[o + 1])
+                && nr == nl + 2
+                && pairs[nl + 1].is_none()
+            {
+                pairs[nl + 1] = Some(o);
+                taken[o] = true;
             }
         }
     }
-    // The most alike first. Between equals, the earlier line.
-    alike.sort_by_key(|&(score, n, o)| (std::cmp::Reverse(score), n.abs_diff(o), n));
-    for (_, n, o) in alike {
-        if pairs[n].is_none() && !taken[o] {
-            pairs[n] = Some(o);
-            taken[o] = true;
+
+    pairs
+}
+
+fn doc_freq(lines: &[Vec<usize>], vocab: usize) -> Vec<usize> {
+    let mut df = vec![0usize; vocab];
+    let mut seen = vec![0u32; vocab];
+    for (i, line) in lines.iter().enumerate() {
+        let stamp = (i + 1) as u32;
+        for &w in line {
+            if seen[w] != stamp {
+                seen[w] = stamp;
+                df[w] += 1;
+            }
         }
     }
-    pairs
+    df
+}
+
+/// Marks which paired new lines had to move out of relative order, using the
+/// longest increasing subsequence of old indices so the count is minimal.
+fn moved_flags(pairs: &[Option<usize>]) -> Vec<bool> {
+    let seq: Vec<(usize, usize)> = pairs
+        .iter()
+        .enumerate()
+        .filter_map(|(n, o)| Some((n, (*o)?)))
+        .collect();
+    let mut moved = vec![false; pairs.len()];
+    if seq.len() <= 1 {
+        return moved;
+    }
+    let mut tails: Vec<usize> = Vec::new();
+    let mut prev: Vec<Option<usize>> = vec![None; seq.len()];
+    for (i, &(_, o)) in seq.iter().enumerate() {
+        let pos = tails.partition_point(|&ti| seq[ti].1 < o);
+        if pos > 0 {
+            prev[i] = Some(tails[pos - 1]);
+        }
+        if pos == tails.len() {
+            tails.push(i);
+        } else {
+            tails[pos] = i;
+        }
+    }
+    let mut keep = vec![false; seq.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        keep[i] = true;
+        cur = prev[i];
+    }
+    for (i, &(n, _)) in seq.iter().enumerate() {
+        if !keep[i] {
+            moved[n] = true;
+        }
+    }
+    moved
 }
 
 /// How many words two sorted lists share.
