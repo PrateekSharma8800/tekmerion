@@ -33,7 +33,7 @@ Signing in sets a cookie that lasts 30 days. The browser sends it by itself, as 
 - `password` can be left out by someone without one, when they delete the account or set a password. Then they must have signed in within the last 10 minutes. Else the answer is 403, and the website sends them to Google again.
 - After 10 wrong passwords an email has to wait 15 minutes.
 - A deleted account stays in the backups for up to 7 days, like a deleted report. The website must say so.
-- 60 new accounts an hour can be made, for everyone together. A user can have 100 reports, and 5 MB for all of them: two of the longest drafts, or about 40 usual ones. Past that nothing new can be saved, but there is 1 MB more for work on what they have. Agents and the daily check are never stopped by it.
+- 60 new accounts an hour can be made, for everyone together. A mistake in the form doesn't count, but an email that is already taken does. A user can have 100 reports, and 5 MB for all of them: two of the longest drafts, or about 40 usual ones. Past that nothing new can be saved, but there is 1 MB more for work on what they have. Agents and the daily check are never stopped by it.
 - `forgot` is in `crates/app`, which has the mail server. It always answers 202, so it doesn't tell who has an account. Without a mail server it answers 503.
 - The link is `<website>/new-password#<key>`. It works once, for one hour. One user gets at most 3 in an hour.
 

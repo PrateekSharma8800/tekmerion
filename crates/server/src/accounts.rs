@@ -337,12 +337,17 @@ fn tidy_email(email: &str) -> Result<String> {
 }
 
 fn new_hash(password: &str) -> Result<String> {
+    right_length(password)?;
+    hash(password)
+}
+
+fn right_length(password: &str) -> Result<()> {
     let length = password.chars().count();
     if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&length) {
         let why = format!("a password needs {MIN_PASSWORD} to {MAX_PASSWORD} characters");
         return Err(Problem::Invalid(why).into());
     }
-    hash(password)
+    Ok(())
 }
 
 fn hash(password: &str) -> Result<String> {
@@ -417,6 +422,11 @@ pub(crate) async fn sign_up(
     State(app): State<AppState>,
     Body(new): Body<SignIn>,
 ) -> Result<Response> {
+    // A mistake in the form makes no account, so it must not use up a place. An
+    // email that is taken does count: otherwise anyone could ask about as many
+    // emails as they like.
+    tidy_email(&new.email)?;
+    right_length(&new.password)?;
     app.guard.count_new()?;
     let _turn = app.guard.hashes.acquire().await;
     let work = move |s: Store| {

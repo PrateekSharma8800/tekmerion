@@ -367,15 +367,26 @@ fn a_deleted_report_leaves_no_text_in_the_files() {
 #[tokio::test]
 async fn nobody_can_make_endless_accounts() {
     let app = app(Store::in_memory().unwrap(), false);
-    // The count goes up before the password is looked at, so these are quick.
-    for n in 0..60 {
-        let me = person(&format!("p{n}@test.in"), "short");
-        let (status, _, _) = send(&app, "", "POST", "/api/account", me).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
+    let sign_up = async |email: &str, password: &str| {
+        let me = person(email, password);
+        send(&app, "", "POST", "/api/account", me).await.0
+    };
+    // Mistakes in the form take nobody's place.
+    for n in 0..70 {
+        let short = sign_up(&format!("p{n}@test.in"), "short").await;
+        let no_email = sign_up("nobody", "a long password").await;
+        let both = [StatusCode::BAD_REQUEST; 2];
+        assert_eq!([short, no_email], both);
     }
-    let me = person("late@test.in", "a long password");
-    let (status, _, _) = send(&app, "", "POST", "/api/account", me).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let first = sign_up("me@test.in", "a long password").await;
+    assert_eq!(first, StatusCode::CREATED);
+    // Asking about an email that is taken does.
+    for _ in 0..59 {
+        let again = sign_up("me@test.in", "a long password").await;
+        assert_eq!(again, StatusCode::BAD_REQUEST);
+    }
+    let late = sign_up("late@test.in", "a long password").await;
+    assert_eq!(late, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[test]
