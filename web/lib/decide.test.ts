@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exportText, markUnverified, sharing, sides, unsettled, type Reviewed } from "./decide.ts";
+import { exportText, marked, markUnverified, sharing, sides, unsettled, type Reviewed } from "./decide.ts";
 import type { Record_ } from "./record.ts";
 
 const claim = (id: string, source_id: string, verdict?: "supported" | "unclear", disputed_by: string[] = []): Reviewed =>
@@ -46,5 +46,36 @@ test("the export keeps the user's words, leaves out dropped lines and says what 
   assert.match(text, /5\. Shares\. \(1\)\n {3}Not checked, unsettled\n {3}Suggested, not applied: New words\./);
   assert.match(text, /Left out by you: line 4\./);
   assert.match(text, /\(1\) Paper s1 \[Retracted\]/);
+  assert.match(text, /\(2\) Paper s2 \[No notice found\]/);
   assert.doesNotMatch(text, /Dropped\./);
+});
+
+test("unverified never touches a quote the paper doesn't say, or a paper nobody could open", async () => {
+  const bad = (id: string, verdict: "not_supported" | "could_not_open"): Reviewed => ({ id, source_id: "s2", quote: "", review: { verdict, origin: null, disputed_by: [] } });
+  const mixed: Record_ = { ...report, claims: [bad("c1", "not_supported"), bad("c2", "could_not_open"), claim("c3", "s2")] };
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (path: string) => {
+    asked.push(path);
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  await markUnverified(mixed, { id: "l1", text: "x", claims: ["c1", "c2", "c3"], rests_on: [] });
+  globalThis.fetch = real;
+  assert.deepEqual(asked, ["/api/reports/r/claims/c3/review"]);
+});
+
+test("the export writes every notice in the screen's words", () => {
+  for (const [notice, words] of [["concern", "Expression of concern"], ["not_found", "DOI not found in Crossref"], ["not_checked", "Not checked"]] as const) {
+    const one = { ...report, sources: [{ ...report.sources[0], notice }] };
+    assert.ok(exportText(one, []).includes(`(1) Paper s1 [${words}]`));
+  }
+});
+
+test("a line is marked only when the user, not an agent, last reviewed its quotes as unclear", () => {
+  const line = report.lines[1];
+  const by = (...who: string[]) => who.map((w) => ({ who: w, action: "claim_checked", target: "c3" }));
+  assert.equal(marked(report, line, by("Skeptic")), false);
+  assert.equal(marked(report, line, by("Skeptic", "user")), true);
+  assert.equal(marked(report, line, by("user", "Skeptic")), false);
+  assert.equal(marked(report, line, []), false);
 });

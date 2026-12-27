@@ -1,27 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getChanges, getRun, looking, summarize, type Changes, type Notice, type Row, type State } from "../../lib/check";
+import { getChanges, getRun, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
 } from "../../lib/record";
-import { exportText } from "../../lib/decide";
+import { exportText, NOTICE, readReviews, type Entry } from "../../lib/decide";
 import { Dropped, Export, Unsettled } from "./decide";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
-};
-const NOTICE: Record<Notice, string> = {
-  not_checked: "Not checked", not_found: "DOI not found in Crossref", none_found: "No notice found", corrected: "Corrected",
-  concern: "Expression of concern", retracted: "Retracted",
 };
 
 // Changes one thing in the record, then reads the report again.
 type Change = (what: () => Promise<{ ok: boolean; why?: string }>) => Promise<boolean>;
 
 export default function Result({ id }: { id: string }) {
-  const [got, setGot] = useState<{ report: Record_; standing: Judged[] } | null>(null);
+  const [got, setGot] = useState<{ report: Record_; standing: Judged[]; log: Entry[] } | null>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
@@ -31,10 +27,11 @@ export default function Result({ id }: { id: string }) {
   const [searching, setSearching] = useState(false);
 
   const read = useCallback(async () => {
-    const [report, standing] = await Promise.all([readRecord(id), readStanding(id)]);
+    const [report, standing, log] = await Promise.all([readRecord(id), readStanding(id), readReviews(id)]);
     if (!report.ok) return setWhy(report.why);
     if (!standing.ok) return setWhy(standing.why);
-    setGot({ report: report.data, standing: standing.data });
+    if (!log.ok) return setWhy(log.why);
+    setGot({ report: report.data, standing: standing.data, log: log.data });
   }, [id]);
 
   useEffect(() => {
@@ -97,7 +94,7 @@ export default function Result({ id }: { id: string }) {
       {why && <p className="check-why" role="alert">{why}</p>}
       {changes && <Since changes={changes} report={report} />}
 
-      <Unsettled report={report} busy={busy} change={change} />
+      <Unsettled report={report} log={got.log} busy={busy} change={change} />
 
       <div className="check-tabs" role="group" aria-label="Which lines">
         {[false, true].map((whole) => (
