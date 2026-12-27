@@ -309,3 +309,110 @@ fn very_large_paste_stays_quick() {
     }
     assert!(start.elapsed().as_secs_f32() < 10.0);
 }
+
+/// The references each line cites, and the citations that fit none.
+fn cited(body: &str, list: &str) -> Vec<(Vec<usize>, Vec<String>)> {
+    let draft = parse_draft(&format!("{body}\n\nReferences\n{list}"));
+    let lines = draft.lines.into_iter();
+    lines.map(|l| (l.cites, l.unmatched)).collect()
+}
+
+const NUMBERED: &str = "1. Sharma (2024). One.\n2. Rao (2023). Two.\n3. Iyer (2022). Three.";
+
+#[test]
+fn raised_numbers_count_after_short_words_too() {
+    for (text, want) in [
+        ("The evidence supports it¹.", &[1][..]),
+        ("The evidence supports it².", &[2]),
+        ("The evidence supports it¹,².", &[1, 2]),
+        ("The evidence supports it¹, ².", &[1, 2]),
+        ("The evidence supports it¹⁻³.", &[1, 2, 3]),
+        ("Teachers use AI¹⁻³.", &[1, 2, 3]),
+        ("The evidence supports tutoring¹˓².", &[1, 2]),
+        ("We tested vitamin D¹.", &[1]),
+        // Powers and charges.
+        ("The plot was 20 cm² wide.", &[]),
+        ("The plot was 5 m² wide.", &[]),
+        ("The fit was good (R² was high).", &[]),
+        ("We added Ca²⁺ and calcium²⁺ to it.", &[]),
+        ("The speed was 3 ms⁻¹ here.", &[]),
+    ] {
+        assert_eq!(cited(text, NUMBERED), [(want.to_vec(), vec![])], "{text}");
+    }
+}
+
+#[test]
+fn author_year_citations_are_read_in_every_usual_form() {
+    let list = "Sharma, A. (2024a). First.\nSharma, A. (2024b). Second.\n\
+        Rao, M. (2023). Third.\nIyer, K., Rao, M., & Das, P. (2022). Fourth.\n\
+        Khan, A. (2021). Fifth.\nKhan, P. (2021). Sixth.\nPiaget, J. (1964). Seventh.\n\
+        Rao, M. (2020). Eighth.";
+    for (text, want) in [
+        ("Both agree (Sharma, 2024a, b).", &[1, 2][..]),
+        ("Both agree (Sharma, 2024a; 2024b).", &[1, 2]),
+        ("Both agree (Sharma, 2024a, 2024b; Rao, 2023).", &[1, 2, 3]),
+        ("Sharma (2024a, 2024b) found it.", &[1, 2]),
+        ("Sharma (2024a; 2024b) found it.", &[1, 2]),
+        ("It holds (Rao, 2020, 2023).", &[3, 8]),
+        ("It holds (Iyer, Rao, & Das, 2022).", &[4]),
+        ("Iyer, Rao and Das (2022) found it.", &[4]),
+        ("In India, Iyer and Rao (2022) found it.", &[4]),
+        ("One gained (A. Khan, 2021).", &[5]),
+        ("The other failed (P. Khan, 2021, p. 5).", &[6]),
+        ("Rao's (2023) trial worked.", &[3]),
+        ("Rao’s (2023) trial worked.", &[3]),
+        ("Iyer et al.'s (2022) trial worked.", &[4]),
+        ("It is a classic (Piaget, 1964/2001).", &[7]),
+        ("It is a classic (Piaget, 1936/1964).", &[7]),
+    ] {
+        assert_eq!(cited(text, list), [(want.to_vec(), vec![])], "{text}");
+    }
+    // What fits none, or more than one, is said and never guessed.
+    for (text, want, open) in [
+        ("One gained (Khan, 2021).", &[][..], "Khan, 2021"),
+        ("One gained (B. Khan, 2021).", &[], "B. Khan, 2021"),
+        (
+            "It holds (Sharma, 2024a, c).",
+            &[1],
+            "Sharma, 2024a, c [2024c]",
+        ),
+        ("It holds (Rao, 2023; 2019).", &[3], "Rao, 2019"),
+        (
+            "It holds (Iyer, Das, & Rao, 2022).",
+            &[],
+            "Iyer, Das, & Rao, 2022",
+        ),
+    ] {
+        let want = [(want.to_vec(), vec![open.to_string()])];
+        assert_eq!(cited(text, list), want, "{text}");
+    }
+    let month = cited("It began then (June 2024).", list);
+    assert_eq!(month, [(vec![], vec![])]);
+}
+
+#[test]
+fn a_list_is_found_without_a_heading_of_its_own() {
+    // Two columns: the heading ends up behind the last row of the text.
+    let glued = "Early work found gains [1-3]. More\nrecent trials disagreed [1; 2]. References\n\n\
+        [1] Kapoor (2023). A study on\nlearning.\n[2] Rao (2022). Another.\n[3] Das (2021). A third.";
+    let draft = parse_draft(glued);
+    let cites: Vec<_> = draft.lines.iter().map(|l| l.cites.clone()).collect();
+    assert_eq!(
+        (draft.refs.len(), cites),
+        (3, vec![vec![1, 2, 3], vec![1, 2]])
+    );
+
+    let bare = "It gained (Sharma, 2024).\n\nSharma, A. (2024). One.\nRao, M. (2023). Two.";
+    let draft = parse_draft(bare);
+    assert_eq!((draft.refs.len(), draft.lines.len()), (2, 1));
+    assert_eq!(draft.lines[0].cites, [1]);
+
+    // Sentences that only look like it stay in the text.
+    for text in [
+        "Sharma and Rao (2024) found gains.\nIyer (2023) did not.",
+        "It works. We list our\nReferences [1] in the end.",
+        "He checked the references.\n1. First we read.\n2. Then we wrote.",
+    ] {
+        assert!(parse_draft(text).refs.is_empty(), "{text}");
+    }
+}
