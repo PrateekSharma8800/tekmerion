@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use agents::{Http, Keys, Tier, setting};
 use app::{
-    Alerts, Jobs, Limits, MAX_FILE_MEMORY, Post, READ_FILE, Setup, Smtp, back_up_daily,
-    check_papers_daily, read_file, router, send_resets,
+    Alerts, Jobs, Limits, MAX_FILE_MEMORY, Post, READ_FILE, READ_PDF, Setup, Smtp, back_up_daily,
+    check_papers_daily, read_file, read_pdf, router, send_resets,
 };
 use search::Web;
 use server::{Store, restore};
@@ -27,6 +27,12 @@ async fn main() -> Result<(), Failed> {
                 .set_limit(MAX_FILE_MEMORY)
                 .map_err(|()| "already over the limit")?;
             return Ok(read_file(std::io::stdin(), std::io::stdout())?);
+        }
+        [READ_PDF] => {
+            MEMORY
+                .set_limit(MAX_FILE_MEMORY)
+                .map_err(|()| "already over the limit")?;
+            return Ok(read_pdf(std::io::stdin(), std::io::stdout())?);
         }
         [] => (false, None),
         ["--web"] => (true, None),

@@ -27,7 +27,7 @@ use tokio::sync::mpsc::Sender;
 
 pub use alerts::Alerts;
 pub use daily::{Post, back_up_daily, check_papers, check_papers_daily, send_letters, send_resets};
-pub use file::{MAX_FILE_MEMORY, READ_FILE, read_file};
+pub use file::{MAX_FILE_MEMORY, READ_FILE, READ_PDF, read_file, read_pdf};
 pub use jobs::{Included, Jobs, Setup};
 pub use limits::Limits;
 pub use mail::{Mail, Smtp};

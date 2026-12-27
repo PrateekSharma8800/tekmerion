@@ -30,7 +30,7 @@ pub fn read_draft_bytes(ext: &str, bytes: &[u8]) -> Result<Draft, String> {
     }
 }
 
-pub fn read_pdf_draft(bytes: &[u8]) -> Result<Draft, String> {
+pub fn read_pdf_text(bytes: &[u8]) -> Result<String, String> {
     check_size(bytes)?;
     if !bytes.starts_with(b"%PDF") {
         return Err("the file is not a valid PDF".into());
@@ -42,7 +42,11 @@ pub fn read_pdf_draft(bytes: &[u8]) -> Result<Draft, String> {
     if text.trim().is_empty() {
         return Err("the PDF holds no readable text".into());
     }
-    Ok(parse_draft(&text))
+    Ok(text)
+}
+
+pub fn read_pdf_draft(bytes: &[u8]) -> Result<Draft, String> {
+    Ok(parse_draft(&read_pdf_text(bytes)?))
 }
 
 pub fn read_docx_draft(bytes: &[u8]) -> Result<Draft, String> {

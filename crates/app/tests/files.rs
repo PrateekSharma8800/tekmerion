@@ -200,3 +200,17 @@ async fn a_reader_that_cannot_start_gives_a_reason_too() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(reply["error"].as_str().unwrap().contains("Paste the text"));
 }
+
+#[test]
+fn read_pdf_extracts_paper_text_only_and_rejects_invalid_bytes() {
+    let pdf = draft();
+    let mut out = Vec::new();
+    app::read_pdf(&pdf[..], &mut out).unwrap();
+    let text: Result<String, String> = serde_json::from_slice(&out).unwrap();
+    assert!(text.unwrap().contains("AI tutors help students learn"));
+
+    let mut bad = Vec::new();
+    app::read_pdf(&b"not a pdf"[..], &mut bad).unwrap();
+    let err: Result<String, String> = serde_json::from_slice(&bad).unwrap();
+    assert!(err.unwrap_err().contains("PDF"));
+}
