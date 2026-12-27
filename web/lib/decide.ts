@@ -75,7 +75,7 @@ const SAID: Record<State, string> = {
 };
 
 // The report as a text file. Lines keep the user's own words: a suggestion is listed beside its line.
-export function exportText(report: Record_, standing: Judged[]) {
+export function exportText(report: Record_, standing: Judged[], log: Entry[] = []) {
   const number = numbers(report);
   const state = (id: string): State => standing.find((s) => s.line === id)?.state ?? "not_checked";
   const source = (id: string) => `(${report.sources.findIndex((s) => s.id === id) + 1})`;
@@ -84,12 +84,12 @@ export function exportText(report: Record_, standing: Judged[]) {
   const out = [report.title, "", `${kept.filter((l) => state(l.id) === "not_checked").length} of ${kept.length} lines were not checked.`, ""];
   for (const line of kept) {
     out.push(`${number.get(line.id)}. ${line.text} ${papersOf(report, line).map(source).join(" ")}`.trim());
-    out.push(`   ${SAID[state(line.id)]}${open.has(line.id) ? ", unsettled" : ""}`);
+    out.push(`   ${SAID[state(line.id)]}${!open.has(line.id) ? "" : marked(report, line, log) ? ", marked unverified by you" : ", unsettled"}`);
     if (line.suggestion) out.push(`   Suggested, not applied: ${line.suggestion.text}`);
   }
   const gone = report.lines.filter((l) => l.dropped);
   if (gone.length) out.push("", `Left out by you: line ${gone.map((l) => number.get(l.id)).join(", ")}.`);
   out.push("", "Sources");
-  report.sources.forEach((s, i) => out.push(`(${i + 1}) ${s.title}${s.doi ? ` https://doi.org/${s.doi}` : ""} [${NOTICE[s.notice]}]${s.crossed_out ? " [Crossed out]" : ""}`));
+  report.sources.forEach((s, i) => out.push(`(${i + 1}) ${s.title}${s.doi && !s.title.toLowerCase().includes(s.doi.toLowerCase()) ? ` https://doi.org/${s.doi}` : ""} [${NOTICE[s.notice]}]${s.crossed_out ? " [Crossed out]" : ""}`));
   return out.join("\n") + "\n";
 }

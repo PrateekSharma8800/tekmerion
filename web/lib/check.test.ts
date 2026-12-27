@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deleteReport, getChanges, cantSend, linkOf, looking, summarize, type Report, type Standing } from "./check.ts";
+import { deleteReport, getChanges, cantSend, headline, linkOf, looking, summarize, type Report, type Standing } from "./check.ts";
 
 const report: Report = {
   id: "r", title: "t",
@@ -58,6 +58,16 @@ test("a retracted paper is named on its line, until the user crosses it out", ()
   assert.deepEqual(summarize(report, standing).attention[0].flagged.map((s) => s.id), ["s1"]);
   const seen = { ...report, sources: report.sources.map((s) => ({ ...s, crossed_out: s.id === "s1" })) };
   assert.deepEqual(summarize(seen, standing).attention.map((r) => r.number), [3]);
+});
+
+test("a report whose papers were not looked up never sounds clean", () => {
+  const open = { ...report, sources: report.sources.map((s) => ({ ...s, notice: "not_checked" as const })) };
+  assert.deepEqual(headline(open, 0, 3, false), { first: "Looking up your papers…", more: [] });
+  assert.equal(headline(open, 0, 3, true).first, "Nothing was checked yet.");
+  assert.match(headline(open, 0, 3, true).more[0], /^2 papers couldn’t be checked for a retraction/);
+  const book = { ...open, sources: [{ ...open.sources[0], doi: null }, report.sources[1]] };
+  assert.deepEqual(headline(book, 0, 3, false), { first: "No problem found so far.", more: ["1 paper without a DOI was not checked for a retraction."] });
+  assert.equal(headline(report, 1, 3, false).first, "1 of 3 lines needs attention.");
 });
 
 test("an empty file and one over 10 MB are not sent", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { count, findPaper, getChanges, getRun, linkOf, looking, setDoi, summarize, type Changes, type Found, type Row, type State } from "../../lib/check";
+import { count, findPaper, getChanges, getRun, headline, linkOf, looking, setDoi, summarize, type Changes, type Found, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
@@ -25,6 +25,7 @@ export default function Result({ id }: { id: string }) {
   const [included, setIncluded] = useState<Included | null>(null);
   const [finding, setFinding] = useState("");
   const [searching, setSearching] = useState(false);
+  const [waited, setWaited] = useState(false);
 
   const read = useCallback(async () => {
     const [report, standing, log] = await Promise.all([readRecord(id), readStanding(id), readReviews(id)]);
@@ -48,7 +49,7 @@ export default function Result({ id }: { id: string }) {
   useEffect(() => {
     if (!waiting) return;
     const every = setInterval(() => void read(), 2000);
-    const end = setTimeout(() => clearInterval(every), 60_000);
+    const end = setTimeout(() => { clearInterval(every); setWaited(true); }, 60_000);
     return () => { clearInterval(every); clearTimeout(end); };
   }, [waiting, read]);
 
@@ -80,6 +81,7 @@ export default function Result({ id }: { id: string }) {
 
   const { report, standing } = got;
   const { attention, rest, total, unchecked } = summarize(report, standing);
+  const top = headline(report, attention.length, total, waited);
   const rows = all ? [...attention, ...rest].sort((a, b) => a.number - b.number) : attention;
   const named = (source: string) => `(${report.sources.findIndex((s) => s.id === source) + 1})`;
   const includesOf = (source: string) => report.sources.find((s) => s.id === source)?.includes ?? [];
@@ -92,8 +94,8 @@ export default function Result({ id }: { id: string }) {
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <a href={`#steps=${encodeURIComponent(id)}`}>Watch how it was made</a>
       <p className="check-card" role="status">
-        <b>{attention.length ? `${attention.length} of ${count(total, "line")} ${attention.length === 1 ? "needs" : "need"} attention.` : "No problem found so far."}</b>{" "}
-        {unchecked} of {count(total, "line")} {unchecked === 1 ? "was" : "were"} not checked.
+        <b>{top.first}</b>{" "}
+        {unchecked} of {count(total, "line")} {unchecked === 1 ? "was" : "were"} not checked. {top.more.join(" ")}
       </p>
       {why && <p className="check-why" role="alert">{why}</p>}
       {changes && <Since changes={changes} report={report} />}
@@ -147,7 +149,7 @@ export default function Result({ id }: { id: string }) {
         </div>
       )}
 
-      <Export key={exportText(report, standing)} report={report} standing={standing} />
+      <Export key={exportText(report, standing, got.log)} report={report} standing={standing} log={got.log} />
     </article>
   );
 }

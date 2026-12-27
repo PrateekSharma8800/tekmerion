@@ -62,6 +62,21 @@ export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : 
 /** True while a paper with a DOI is still being looked up. */
 export const looking = (report: Report) => report.sources.some((s) => s.doi && s.notice === "not_checked");
 
+/** What to say above the lines. It never sounds clean when the papers were not looked up. */
+export function headline(report: Report, attention: number, total: number, waited: boolean) {
+  const left = report.sources.filter((s) => !s.crossed_out && s.notice === "not_checked");
+  const open = left.filter((s) => s.doi).length;
+  const noDoi = left.length - open;
+  const more: string[] = [];
+  if (open && waited) more.push(`${count(open, "paper")} couldn’t be checked for a retraction, because Crossref didn’t answer. We will try again later.`);
+  if (noDoi) more.push(`${count(noDoi, "paper")} without a DOI ${noDoi === 1 ? "was" : "were"} not checked for a retraction.`);
+  const first = attention ? `${attention} of ${count(total, "line")} ${attention === 1 ? "needs" : "need"} attention.`
+    : open && !waited ? "Looking up your papers…"
+    : report.sources.some((s) => s.notice !== "not_checked") ? "No problem found so far."
+    : "Nothing was checked yet.";
+  return { first, more };
+}
+
 export type Row = { line: Line; number: number; state: State; sources: Source[]; flagged: Source[]; bad: boolean };
 
 export function summarize(report: Report, standing: Standing[]) {

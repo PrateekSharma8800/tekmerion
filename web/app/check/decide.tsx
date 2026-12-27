@@ -76,10 +76,10 @@ export function Dropped({ report, busy, change }: { report: Record_; busy: boole
 
 // Nothing is downloaded until the user has approved what is in it. The caller gives this a new key
 // when the text changes, so an approval never covers something the user hasn't seen.
-export function Export({ report, standing }: { report: Record_; standing: Judged[] }) {
+export function Export({ report, standing, log }: { report: Record_; standing: Judged[]; log: Entry[] }) {
   const [approved, setApproved] = useState(false);
-  const text = exportText(report, standing);
-  const open = unsettled(report).length;
+  const text = exportText(report, standing, log);
+  const open = unsettled(report).filter((line) => !marked(report, line, log)).length;
 
   function save() {
     const link = document.createElement("a");
