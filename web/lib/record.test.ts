@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asTower, places, type Judged, type Record_, type RecordSource } from "./record.ts";
+import { asTower, papersOf, places, setPapers, type Judged, type Record_, type RecordSource } from "./record.ts";
 
 const source = (id: string, authors: string[]): RecordSource => ({ id, authors, year: 2025, title: "A title", doi: null, url: null, notice: "none_found", includes: [], crossed_out: false });
 const report: Record_ = {
@@ -29,4 +29,20 @@ test("the backend says what falls, and a line moves to the paper it has left", (
     { line: "l2", state: "check_again", left: ["s2"], gone: ["s1"], because: [] },
   ];
   assert.deepEqual([...places(report, t, standing).values()], [{ state: "falls", on: 1, at: 0 }, { state: "check", on: 2, at: 0 }]);
+});
+
+test("a paper new to a line gets its own unchecked claim, and claims it has are kept", async () => {
+  const real = globalThis.fetch;
+  const asked: { path: string; body: unknown }[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    asked.push({ path, body: JSON.parse(init.body as string) });
+    return new Response(JSON.stringify({ id: "c9" }), { status: 200 });
+  }) as typeof fetch;
+  await setPapers(report, report.lines[0], ["s1", "s2"]);
+  globalThis.fetch = real;
+  assert.deepEqual(asked, [
+    { path: "/api/reports/r/claims", body: { source_id: "s2", text: "a", quote: "" } },
+    { path: "/api/reports/r/lines/l1/links", body: { claims: ["c1", "c9"], rests_on: [] } },
+  ]);
+  assert.deepEqual(papersOf(report, report.lines[1]), ["s1", "s2"]);
 });

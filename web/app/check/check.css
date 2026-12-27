@@ -31,3 +31,10 @@
 .check-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .check-actions a { display: inline-flex; align-items: center; min-height: 44px; margin-right: auto; }
 .sx.check .check-delete { border-color: var(--s-bad); color: var(--s-bad); }
+.sx.check h3 { margin: 8px 0 0; font-size: 18px; font-weight: 600; }
+.sx.check .check-card p { margin: 6px 0; }
+.sx.check li .check-back { margin-top: 8px; }
+.check-source-name[data-off="true"], .check-source[data-off="true"] > span { text-decoration: line-through; }
+.check fieldset { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; border: 0; }
+.check .check-pick { grid-template-columns: 24px 1fr; align-items: center; min-height: 44px; color: var(--s-ink); font-size: 14px; }
+.sx.check .check-pick input { width: 20px; min-height: 20px; padding: 0; }
