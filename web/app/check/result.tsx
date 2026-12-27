@@ -45,6 +45,7 @@ export default function Result({ id }: { id: string }) {
   return (
     <article className="check-result">
       <h2>{got.report.title}</h2>
+      <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <p className="check-card" role="status">
         <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
         {unchecked} of {total} lines were not checked.
