@@ -65,21 +65,32 @@ enum PageNumKind {
     PageOfTotal(u32),
 }
 
-/// Removes repeated running headers/footers and ascending page numbers from the
-/// top or bottom edges of extracted PDF pages. Joins remaining pages with a
-/// single newline so sentences that continue across a page break stay one line.
-fn strip_page_furniture(pages: &[String]) -> String {
-    let mut rows: Vec<Vec<&str>> = pages
-        .iter()
-        .map(|p| p.lines().map(str::trim).filter(|l| !l.is_empty()).collect())
-        .collect();
-    if rows.len() < 2 {
-        return rows
-            .into_iter()
-            .flat_map(|p| p.into_iter())
-            .collect::<Vec<_>>()
-            .join("\n");
+/// One row of a page, and whether an empty row stood before it.
+struct Row<'a> {
+    text: &'a str,
+    gap: bool,
+}
+
+fn page_rows(page: &str) -> Vec<Row<'_>> {
+    let mut gap = false;
+    let mut rows = Vec::new();
+    for text in page.lines().map(str::trim) {
+        if text.is_empty() {
+            gap = true;
+        } else {
+            rows.push(Row { text, gap });
+            gap = false;
+        }
     }
+    rows
+}
+
+/// Removes repeated running headers/footers and ascending page numbers from the
+/// top or bottom edges of extracted PDF pages. The empty rows within a page stay,
+/// because they keep headings and paragraphs apart. A sentence that goes on over
+/// a page break stays one line.
+fn strip_page_furniture(pages: &[String]) -> String {
+    let mut rows: Vec<Vec<Row>> = pages.iter().map(|p| page_rows(p)).collect();
 
     // Check up to two consecutive rows at each edge (e.g. a running header and
     // a page number stacked together, even when the header is kept on a 2-page PDF).
@@ -119,24 +130,41 @@ fn strip_page_furniture(pages: &[String]) -> String {
         for (i, page) in rows.iter_mut().enumerate() {
             if drop_inner[i] && page.len() >= 3 {
                 let idx = if top { 1 } else { page.len() - 2 };
-                page.remove(idx);
+                let gap = page.remove(idx).gap;
+                page[idx].gap |= gap;
             }
         }
     }
 
-    rows.into_iter()
-        .filter(|p| !p.is_empty())
-        .map(|p| p.join("\n"))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut text = String::new();
+    for page in rows {
+        for (i, row) in page.iter().enumerate() {
+            let apart = if i == 0 {
+                !goes_on(&text, row.text)
+            } else {
+                row.gap
+            };
+            if !text.is_empty() {
+                text.push_str(if apart { "\n\n" } else { "\n" });
+            }
+            text.push_str(row.text);
+        }
+    }
+    text
 }
 
-fn mark_repeated(rows: &[Vec<&str>], top: bool, drop: &mut [bool]) {
+/// Whether the first row of a page goes on with the sentence of the page before.
+fn goes_on(before: &str, row: &str) -> bool {
+    !before.ends_with(['.', '!', '?', ':'])
+        && row.starts_with(|c: char| c.is_lowercase() || c == '(' || c == '[')
+}
+
+fn mark_repeated(rows: &[Vec<Row>], top: bool, drop: &mut [bool]) {
     let keys: Vec<Option<String>> = rows
         .iter()
         .map(|p| {
             let edge = if top { p.first() } else { p.last() }?;
-            header_key(edge)
+            header_key(edge.text)
         })
         .collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
@@ -152,7 +180,7 @@ fn mark_repeated(rows: &[Vec<&str>], top: bool, drop: &mut [bool]) {
     }
 }
 
-fn mark_page_numbers(rows: &[Vec<&str>], top: bool, offset: usize, drop: &mut [bool]) {
+fn mark_page_numbers(rows: &[Vec<Row>], top: bool, offset: usize, drop: &mut [bool]) {
     let nums: Vec<Option<(u32, PageNumKind)>> = rows
         .iter()
         .map(|p| {
@@ -164,10 +192,10 @@ fn mark_page_numbers(rows: &[Vec<&str>], top: bool, offset: usize, drop: &mut [b
             } else {
                 p.len().checked_sub(1 + offset).and_then(|i| p.get(i))
             }?;
-            if is_protected(edge) {
+            if is_protected(edge.text) {
                 return None;
             }
-            parse_page_number(edge)
+            parse_page_number(edge.text)
         })
         .collect();
     for i in 0..nums.len() {
@@ -496,4 +524,25 @@ fn read_zip_entry(bytes: &[u8], target: &str) -> Result<Option<Vec<u8>>, String>
         pos = next_pos;
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_page_furniture;
+
+    #[test]
+    fn the_empty_rows_within_a_page_stay() {
+        let pages = [
+            "A Study\n\n2 Methods\n\nWe asked 40 students\nin two groups.\n\n1",
+            "A Study\n\n3 Results\n\nScores went up in\n\n2",
+            "A Study\n\nboth groups [1].\n\n4 Limits\n\nIt was small.\n\n3",
+        ]
+        .map(String::from);
+        assert_eq!(
+            strip_page_furniture(&pages),
+            "2 Methods\n\nWe asked 40 students\nin two groups.\n\n\
+             3 Results\n\nScores went up in\nboth groups [1].\n\n\
+             4 Limits\n\nIt was small."
+        );
+    }
 }
