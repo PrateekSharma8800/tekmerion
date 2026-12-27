@@ -62,6 +62,7 @@ export default function Account() {
           <>
             <p role="status">Signed in as <b>{session.email}</b></p>
             {why && <p className="account-why" role="alert">{why}</p>}
+            <Link href="/check" className="account-next">Check a draft or ask a question</Link>
             <button type="button" onClick={leave} disabled={sending}>Sign out</button>
           </>
         )}

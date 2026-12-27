@@ -1,0 +1,29 @@
+/* The start screen and what it finds. Colours come from .sx in sentry.css. */
+.sx.check { box-sizing: border-box; }
+.check header, .check main { max-width: 680px; margin: 0 auto; }
+.check header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.sx.check header h1 { font-size: 26px; font-weight: 700; }
+.check header a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: none; }
+.check main { display: grid; gap: 12px; font-size: 15px; }
+.check a { color: var(--s-on); }
+.sx .check-card { display: block; margin: 0; padding: 18px; border: 1px solid var(--s-edge); border-radius: 22px; background: var(--s-phone); }
+.check form, .check label { display: grid; gap: 8px; }
+.check form { gap: 14px; }
+.check label { color: var(--s-soft); font-size: 13px; }
+.sx.check input, .sx.check textarea { box-sizing: border-box; width: 100%; min-height: 48px; padding: 12px 16px; border: 1px solid var(--s-edge); border-radius: 16px; background: var(--s-card); color: var(--s-ink); font: inherit; font-size: 16px; }
+.sx.check textarea { resize: vertical; }
+.sx.check .check-go { min-height: 52px; padding: 0 22px; border-radius: 26px; background: var(--s-green); color: #fff; font-weight: 600; }
+.sx.check .check-go:disabled { opacity: 0.6; }
+.sx.check .check-back { justify-self: start; min-height: 44px; padding: 0 18px; border: 1px solid var(--s-edge); border-radius: 22px; background: var(--s-card2); }
+.check-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--s-edge); border-radius: 28px; background: var(--s-card); }
+.sx.check .check-tabs button { min-height: 44px; border: 1px solid transparent; border-radius: 24px; font-weight: 600; }
+.sx.check .check-tabs button[aria-pressed="true"] { border-color: var(--s-on); background: var(--s-card2); }
+.sx.check .check-why { color: var(--s-bad); }
+.check-result, .check-result ul { display: grid; gap: 10px; min-width: 0; }
+.sx.check h2 { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.check-result li { overflow-wrap: anywhere; }
+.check-result li[data-bad="true"] { border-color: var(--s-bad); }
+.check-result summary { display: grid; gap: 4px; min-height: 44px; cursor: pointer; }
+.check-source { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); }
+.check-source small[data-notice="retracted"], .check-source small[data-notice="concern"] { color: var(--s-bad); }
+.check-source blockquote { margin: 0; color: var(--s-soft); }
