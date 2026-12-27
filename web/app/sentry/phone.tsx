@@ -47,7 +47,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
           <ThemeButton />
         </header>
         <div className="screen">
-          <Welcome app={app} onStart={() => enter("home")} onAgents={() => enter("agents")} />
+          <Welcome app={app} onStart={() => enter("home")} />
         </div>
         <Overlays app={app} />
       </section>

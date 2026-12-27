@@ -62,7 +62,7 @@ function HomeBoard({ app }: { app: Sentry }) {
   return (
     <>
       <Screen id="welcome" title="Welcome" next={{ id: "sources", label: "Sources" }}>
-        <Welcome app={app} onStart={() => go("sources")} onAgents={() => app.setTab("agents")} />
+        <Welcome app={app} onStart={() => go("sources")} />
       </Screen>
       <Screen id="sources" title="Sources" next={{ id: "draft", label: "Lines of the draft" }}>
         <div className="chips" role="group" aria-label="Sources">
