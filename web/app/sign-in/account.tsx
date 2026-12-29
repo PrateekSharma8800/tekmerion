@@ -89,6 +89,7 @@ export default function Account() {
           </>
         )}
       </main>
+      <Link href="/privacy" className="account-privacy">Privacy</Link>
     </div>
   );
 }
