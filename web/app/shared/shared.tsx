@@ -64,7 +64,7 @@ function Report({ shareKey }: { shareKey: string }) {
   const { report, standing, comments } = got;
   const { attention, rest, total, unchecked } = summarize(report, standing);
   const dropped: Row[] = report.lines.flatMap((line, i) =>
-    standing.some((s) => s.line === line.id && s.state === "dropped") ? [{ line, number: i + 1, state: "dropped" as const, sources: [], bad: false }] : []);
+    standing.some((s) => s.line === line.id && s.state === "dropped") ? [{ line, number: i + 1, state: "dropped" as const, sources: [], flagged: [], bad: false }] : []);
   const rows = [...attention, ...rest, ...dropped].sort((a, b) => a.number - b.number);
   const named = (source: string) => `(${report.sources.findIndex((s) => s.id === source) + 1})`;
 

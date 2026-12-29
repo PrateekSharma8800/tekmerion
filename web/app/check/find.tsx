@@ -7,7 +7,7 @@ import { findPaper, setDoi, type Match } from "../../lib/record";
 type Change = (what: () => Promise<{ ok: boolean; why?: string }>) => Promise<boolean>;
 
 // "Find this paper" for a source without a DOI. Nothing changes until the user says it is the same one.
-export default function FindPaper({ report, source, busy, change }: { report: string; source: string; busy: boolean; change: Change }) {
+export default function FindPaper({ report, source, busy, change, after }: { report: string; source: string; busy: boolean; change: Change; after: () => Promise<void> }) {
   const [looking, setLooking] = useState(false);
   const [got, setGot] = useState<{ found: Match[]; why: string | null } | null>(null);
 
@@ -31,7 +31,7 @@ export default function FindPaper({ report, source, busy, change }: { report: st
           <small>{[m.authors.join(", "), m.year, m.journal].filter(Boolean).join(" · ")}</small>
           <small data-notice={m.notice}>{NOTICE[m.notice]}</small>
           <a href={`https://doi.org/${m.doi}`} target="_blank" rel="noreferrer">{m.doi}</a>
-          <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => setDoi(report, source, m.doi))}>Yes, it is this one</button>
+          <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => setDoi(report, source, m.doi)).then((ok) => { if (ok) void after(); })}>Yes, it is this one</button>
         </div>
       ))}
     </div>

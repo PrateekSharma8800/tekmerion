@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getChanges, getRun, linkOf, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
+import { count, getChanges, getRun, headline, linkOf, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
@@ -28,6 +28,7 @@ export default function Result({ id }: { id: string }) {
   const [included, setIncluded] = useState<Included | null>(null);
   const [finding, setFinding] = useState("");
   const [searching, setSearching] = useState(false);
+  const [waited, setWaited] = useState(false);
 
   const read = useCallback(async () => {
     const [report, standing, log] = await Promise.all([readRecord(id), readStanding(id), readReviews(id)]);
@@ -37,19 +38,21 @@ export default function Result({ id }: { id: string }) {
     setGot({ report: report.data, standing: standing.data, log: log.data });
   }, [id]);
 
+  const askIncluded = useCallback(() => readIncluded(id).then((found) => { if (found.ok) setIncluded(found.data); }), [id]);
+
   useEffect(() => {
     void Promise.resolve().then(read);
     // These two are slower, and the report doesn't wait for them.
     void getChanges(id).then((since) => since.ok && setChanges(since.data));
-    void readIncluded(id).then((found) => found.ok && setIncluded(found.data));
-  }, [id, read]);
+    void askIncluded();
+  }, [id, read, askIncluded]);
 
   // The papers are looked up after a draft is saved: ask again every 2 seconds, for a minute.
   const waiting = got !== null && looking(got.report);
   useEffect(() => {
     if (!waiting) return;
     const every = setInterval(() => void read(), 2000);
-    const end = setTimeout(() => clearInterval(every), 60_000);
+    const end = setTimeout(() => { clearInterval(every); setWaited(true); }, 60_000);
     return () => { clearInterval(every); clearTimeout(end); };
   }, [waiting, read]);
 
@@ -81,6 +84,7 @@ export default function Result({ id }: { id: string }) {
 
   const { report, standing } = got;
   const { attention, rest, total, unchecked } = summarize(report, standing);
+  const top = headline(report, attention.length, total, waited);
   const rows = all ? [...attention, ...rest].sort((a, b) => a.number - b.number) : attention;
   const named = (source: string) => `(${report.sources.findIndex((s) => s.id === source) + 1})`;
   const includesOf = (source: string) => report.sources.find((s) => s.id === source)?.includes ?? [];
@@ -93,8 +97,8 @@ export default function Result({ id }: { id: string }) {
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <a href={`#steps=${encodeURIComponent(id)}`}>Watch how it was made</a>
       <p className="check-card" role="status">
-        <b>{attention.length ? `${attention.length} of ${total} lines need attention.` : "No problem found so far."}</b>{" "}
-        {unchecked} of {total} lines were not checked.
+        <b>{top.first}</b>{" "}
+        {unchecked} of {count(total, "line")} {unchecked === 1 ? "was" : "were"} not checked. {top.more.join(" ")}
       </p>
       {why && <p className="check-why" role="alert">{why}</p>}
       {changes && <Since changes={changes} report={report} />}
@@ -131,7 +135,7 @@ export default function Result({ id }: { id: string }) {
             <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => crossOut(id, s.id, !s.crossed_out))}>
               {s.crossed_out ? "Bring back" : "Cross out"}
             </button>
-            {!s.doi && <FindPaper report={id} source={s.id} busy={busy} change={change} />}
+            {!s.doi && <FindPaper report={id} source={s.id} busy={busy} change={change} after={askIncluded} />}
           </li>
         ))}
       </ul>
@@ -150,7 +154,7 @@ export default function Result({ id }: { id: string }) {
 
       <SharePanel report={report} />
 
-      <Export key={exportText(report, standing)} report={report} standing={standing} />
+      <Export key={exportText(report, standing, got.log)} report={report} standing={standing} log={got.log} />
     </article>
   );
 }
@@ -158,10 +162,10 @@ export default function Result({ id }: { id: string }) {
 // What this version changed, compared with the one before it.
 function Since({ changes, report }: { changes: Changes; report: Record_ }) {
   const number = (id: string) => report.lines.findIndex((l) => l.id === id) + 1;
-  const count = changes.lines.length + changes.lines_gone.length + changes.sources_gone.length;
+  const all = changes.lines.length + changes.lines_gone.length + changes.sources_new.length + changes.sources_gone.length;
   return (
     <details className="check-card">
-      <summary>{count ? `${count} changes since the last version` : "No changes since the last version"}</summary>
+      <summary>{all ? `${count(all, "change")} since the last version` : "No changes since the last version"}</summary>
       <ul>
         {changes.lines.map((c) => (
           <li key={c.line}>
@@ -170,6 +174,7 @@ function Since({ changes, report }: { changes: Changes; report: Record_ }) {
           </li>
         ))}
         {changes.lines_gone.map((l) => <li key={l.id}>Removed line: {l.text}</li>)}
+        {changes.sources_new.map((id) => <li key={id}>New paper: {report.sources.find((s) => s.id === id)?.title}</li>)}
         {changes.sources_gone.map((s) => <li key={s.id}>Removed paper: {s.text}</li>)}
       </ul>
     </details>

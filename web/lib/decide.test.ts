@@ -50,6 +50,13 @@ test("the export keeps the user's words, leaves out dropped lines and says what 
   assert.doesNotMatch(text, /Dropped\./);
 });
 
+test("the export says which lines the user marked, and a DOI only once", () => {
+  const log = [{ who: "user", action: "claim_checked", target: "c3" }];
+  assert.match(exportText(report, [], log), /2\. Unclear\. \(2\)\n {3}Not checked, marked unverified by you/);
+  const one = { ...report, sources: [{ ...report.sources[0], doi: "10.1/ab", title: "A. https://doi.org/10.1/AB" }, { ...report.sources[1], doi: "10.1/cd" }] };
+  assert.match(exportText(one, []), /\(1\) A\. https:\/\/doi\.org\/10\.1\/AB \[Retracted\]\n\(2\) Paper s2 https:\/\/doi\.org\/10\.1\/cd \[/);
+});
+
 test("unverified never touches a quote the paper doesn't say, or a paper nobody could open", async () => {
   const bad = (id: string, verdict: "not_supported" | "could_not_open"): Reviewed => ({ id, source_id: "s2", quote: "", review: { verdict, origin: null, disputed_by: [] } });
   const mixed: Record_ = { ...report, claims: [bad("c1", "not_supported"), bad("c2", "could_not_open"), claim("c3", "s2")] };

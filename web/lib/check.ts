@@ -34,12 +34,16 @@ const at = encodeURIComponent;
 
 // `replaces` is the id of the earlier version of the same draft.
 export const saveText = (title: string, text: string, replaces?: string) => call<Report>("/api/drafts/text", json("POST", { title, text, replaces }));
-export function saveFile(file: File, replaces?: string) {
+export function saveFile(file: File, title: string, replaces?: string) {
   const form = new FormData();
   form.append("file", file);
+  if (title) form.append("title", title);
   if (replaces) form.append("replaces", replaces);
   return call<Report>("/api/drafts/file", { method: "POST", body: form });
 }
+/** Why a file can't be sent, or null. Too big a file would get no answer at all. */
+export const cantSend = (file: { size: number }) =>
+  !file.size ? "This file is empty. Choose another one." : file.size > 10_000_000 ? "This file is larger than 10 MB. Paste the text of your draft instead." : null;
 export const ask = (question: string) => call<Job>("/api/runs", json("POST", { question }));
 export const getRun = (id: string) => call<Job>(`/api/runs/${at(id)}`);
 export const approve = (id: string, plan: string[]) => call<Job>(`/api/runs/${at(id)}/plan`, json("PUT", { plan }));
@@ -47,10 +51,27 @@ export const resume = (id: string) => call<Job>(`/api/runs/${at(id)}/resume`, { 
 export const getReport = (id: string) => call<Report>(`/api/reports/${at(id)}`);
 export const getStanding = (id: string) => call<Standing[]>(`/api/reports/${at(id)}/standing`);
 
+export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 /** True while a paper with a DOI is still being looked up. */
 export const looking = (report: Report) => report.sources.some((s) => s.doi && s.notice === "not_checked");
 
-export type Row = { line: Line; number: number; state: State; sources: Source[]; bad: boolean };
+/** What to say above the lines. It never sounds clean when the papers were not looked up. */
+export function headline(report: Report, attention: number, total: number, waited: boolean) {
+  const left = report.sources.filter((s) => !s.crossed_out && s.notice === "not_checked");
+  const open = left.filter((s) => s.doi).length;
+  const noDoi = left.length - open;
+  const more: string[] = [];
+  if (open && waited) more.push(`${count(open, "paper")} couldn’t be checked for a retraction, because Crossref didn’t answer. We will try again later.`);
+  if (noDoi) more.push(`${count(noDoi, "paper")} without a DOI ${noDoi === 1 ? "was" : "were"} not checked for a retraction.`);
+  const first = attention ? `${attention} of ${count(total, "line")} ${attention === 1 ? "needs" : "need"} attention.`
+    : open && !waited ? "Looking up your papers…"
+    : report.sources.some((s) => s.notice !== "not_checked") ? "No problem found so far."
+    : "Nothing was checked yet.";
+  return { first, more };
+}
+
+export type Row = { line: Line; number: number; state: State; sources: Source[]; flagged: Source[]; bad: boolean };
 
 export function summarize(report: Report, standing: Standing[]) {
   const states = new Map(standing.map((s) => [s.line, s.state]));
@@ -58,9 +79,9 @@ export function summarize(report: Report, standing: Standing[]) {
     const ids = new Set(line.claims.map((c) => report.claims.find((x) => x.id === c)?.source_id));
     const sources = report.sources.filter((s) => ids.has(s.id));
     const state: State = states.get(line.id) ?? "not_checked";
-    // The backend's rule (need_attention in crates/core): a paper the user crossed out was looked at already.
-    const flagged = sources.some((s) => !s.crossed_out && (s.notice === "retracted" || s.notice === "concern"));
-    return { line, number: i + 1, state, sources, bad: state !== "dropped" && (flagged || state === "falls" || state === "check_again" || state === "no_source") };
+    // One that is crossed out was seen already. The backend counts it the same way.
+    const flagged = sources.filter((s) => !s.crossed_out && (s.notice === "retracted" || s.notice === "concern"));
+    return { line, number: i + 1, state, sources, flagged, bad: state !== "dropped" && (flagged.length > 0 || state === "falls" || state === "check_again" || state === "no_source") };
   });
   const kept = rows.filter((r) => r.state !== "dropped");
   return {
@@ -86,4 +107,4 @@ export const deleteReport = (id: string) => call<null>(`/api/reports/${at(id)}`,
 export const getChanges = (id: string) => call<Changes | null>(`/api/reports/${at(id)}/changes`);
 
 /** Where a paper can be read. A pasted draft often gives only its DOI. */
-export const linkOf = (s: Source) => s.url ?? (s.doi ? `https://doi.org/${encodeURIComponent(s.doi).replaceAll("%2F", "/")}` : null);
+export const linkOf = (s: Pick<Source, "url" | "doi">) => s.url ?? (s.doi ? `https://doi.org/${encodeURIComponent(s.doi).replaceAll("%2F", "/")}` : null);

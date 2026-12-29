@@ -8,13 +8,16 @@ export default function Mine() {
   const [reports, setReports] = useState<Overview[] | null>(null);
   const [asked, setAsked] = useState("");
   const [why, setWhy] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     void listReports().then((got) => (got.ok ? setReports(got.data) : setWhy(got.why)));
   }, []);
 
   async function remove(id: string) {
+    setDeleting(true);
     const got = await deleteReport(id);
+    setDeleting(false);
     setAsked("");
     if (!got.ok) return setWhy(got.why);
     setWhy("");
@@ -33,14 +36,14 @@ export default function Mine() {
             <a className="check-open" href={`#report=${encodeURIComponent(r.id)}`}>{r.title}</a>
             <small>
               {r.created_at.slice(0, 10)}
-              {r.before && " · new version"} · {r.attention} need attention · {r.lines.not_checked} not checked
+              {r.before && " · new version"} · {r.attention} {r.attention === 1 ? "needs" : "need"} attention · {r.lines.not_checked} not checked
             </small>
             <div className="check-actions">
               <a href={`/tower#report=${encodeURIComponent(r.id)}`}>Open as a tower</a>
               {r.kind === "draft" && <a href={`#new=${encodeURIComponent(r.id)}`}>Add a new version</a>}
               {asked === r.id ? (
                 <>
-                  <button type="button" className="check-back check-delete" onClick={() => void remove(r.id)}>Delete for good</button>
+                  <button type="button" className="check-back check-delete" disabled={deleting} onClick={() => void remove(r.id)}>Delete for good</button>
                   <button type="button" className="check-back" onClick={() => setAsked("")}>Keep it</button>
                 </>
               ) : (
