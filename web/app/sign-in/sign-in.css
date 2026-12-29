@@ -27,3 +27,36 @@
 .sx.account main .account-google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 1px solid var(--s-edge); border-radius: 26px; background: var(--s-card2); color: var(--s-ink); font-weight: 600; text-decoration: none; }
 .account-privacy { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; color: var(--s-soft); font-size: 14px; }
 .sx .account-skip { min-height: 48px; padding: 0 24px; border: 1px solid var(--s-on); border-radius: 24px; font-weight: 600; }
+
+/* Motion. globals.css turns it all off for anyone who asked for less of it. */
+.account-art { animation: account-rise 0.5s ease-out backwards; }
+.account main { animation: account-rise 0.5s 0.1s ease-out backwards; }
+.account-skip, .account-privacy { animation: account-rise 0.5s 0.2s ease-out backwards; }
+@keyframes account-rise { from { opacity: 0; transform: translateY(22px); } }
+
+/* Switching between "Sign in" and "Make an account": the pill slides and the form comes in from that side.
+   Two names for one move, so it plays again on every switch without emptying the fields. */
+.account h2[data-make="false"], .account form[data-make="false"] { animation: account-from-left 0.3s ease-out; }
+.account h2[data-make="true"], .account form[data-make="true"] { animation: account-from-right 0.3s ease-out; }
+@keyframes account-from-left { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes account-from-right { from { opacity: 0; transform: translateX(28px); } }
+.sx.account main .account-tabs { position: relative; isolation: isolate; }
+.account-tabs::before { content: ""; position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 6px); border: 1px solid var(--s-on); border-radius: 24px; background: var(--s-card2); transition: transform 0.3s cubic-bezier(0.34, 1.3, 0.64, 1); }
+.account-tabs[data-make="true"]::before { transform: translateX(calc(100% + 4px)); }
+.sx.account main .account-tabs button[aria-pressed="true"] { border-color: transparent; background: none; }
+
+/* Buttons lift under the pointer, press in, and ripple on a click. */
+.sx.account main :is(button, .account-google, .account-next), .sx .account-skip { position: relative; overflow: hidden; transition: transform 0.18s, filter 0.18s, box-shadow 0.18s; }
+.sx.account main :is(button, .account-google, .account-next)::after, .sx .account-skip::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle, currentColor, transparent 68%); opacity: 0; transform: scale(2); pointer-events: none; transition: opacity 0.5s, transform 0.5s; }
+.sx.account main :is(button, .account-google, .account-next):active:not(:disabled)::after, .sx .account-skip:active::after { opacity: 0.4; transform: scale(0.2); transition: none; }
+@media (hover: hover) {
+  .sx.account main :is(.account-go, .account-google, .account-next):hover:not(:disabled), .sx .account-skip:hover { transform: translateY(-3px); filter: brightness(1.12); box-shadow: 0 8px 20px rgb(0 0 0 / 0.3); }
+}
+.sx.account main :is(button, .account-google, .account-next):active:not(:disabled), .sx .account-skip:active { transform: scale(0.95); box-shadow: none; }
+.sx.account input { transition: border-color 0.2s, box-shadow 0.2s; }
+.sx.account input:focus { border-color: var(--s-on); box-shadow: 0 0 0 4px color-mix(in srgb, var(--s-on) 25%, transparent); }
+.account .account-why { animation: account-shake 0.4s; }
+@keyframes account-shake { 20% { translate: -7px; } 40% { translate: 6px; } 60% { translate: -4px; } 80% { translate: 2px; } }
+/* A spinner while the server answers. */
+.sx.account main .account-go:disabled::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: account-spin 0.7s linear infinite; }
+@keyframes account-spin { to { rotate: 360deg; } }

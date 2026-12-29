@@ -62,7 +62,7 @@ export default function Account({ home }: { home?: ReactNode }) {
         <p>Cross out a source. See what falls.</p>
       </section>
       <main>
-        <h2>{session?.state === "in" ? "Your account" : making ? "Make an account" : "Welcome back"}</h2>
+        <h2 data-make={making}>{session?.state === "in" ? "Your account" : making ? "Make an account" : "Welcome back"}</h2>
 
         {!session && <p role="status">Checking…</p>}
 
@@ -84,14 +84,14 @@ export default function Account({ home }: { home?: ReactNode }) {
 
         {session && session.state !== "in" && (
           <>
-            <div className="account-tabs" role="group" aria-label="Sign in or make an account">
+            <div className="account-tabs" data-make={making} role="group" aria-label="Sign in or make an account">
               {[false, true].map((make) => (
                 <button key={String(make)} type="button" aria-pressed={making === make} onClick={() => { setMaking(make); setWhy(""); }}>
                   {make ? "Make an account" : "Sign in"}
                 </button>
               ))}
             </div>
-            <form onSubmit={submit}>
+            <form onSubmit={submit} data-make={making}>
               <label>Email<input name="email" type="email" autoComplete="email" required /></label>
               <div className="account-password">
                 <label htmlFor="password">{making ? "Password, 10 characters or more" : "Password"}</label>
