@@ -32,7 +32,7 @@ pub struct Web(reqwest::Client);
 impl Web {
     pub fn new() -> Result<Self, String> {
         reqwest::Client::builder()
-            .user_agent("tekmerion/0.1 (https://github.com/piyushgargog/tekmerion)")
+            .user_agent("tekmerion/0.1 (https://github.com/PrateekSharma8800/tekmerion)")
             .timeout(Duration::from_secs(30))
             .dns_resolver(Arc::new(PublicOnly))
             // A page may not send us on to an address on our own network.

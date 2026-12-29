@@ -8,7 +8,7 @@ export default defineRailway(() => {
   const data = volume("backend-data", { region: SINGAPORE, sizeMB: 500 });
 
   const backend = service("backend", {
-    source: github("piyushgargog/tekmerion", { branch: "main" }),
+    source: github("PrateekSharma8800/tekmerion", { branch: "main" }),
     build: {
       builder: "DOCKERFILE",
       dockerfilePath: "Dockerfile",
