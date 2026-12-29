@@ -54,7 +54,7 @@ export function AgentsPitch({ onWatch }: { onWatch: () => void }) {
 const STAGES = [
   ["Finale", "Paste a draft or ask a question. Cross out a source and get a suggested new line.", "8 in 10 of the right lines fall in our 10-question test"],
   ["Pilot", "Word and PDF files, accounts and private drafts, with 10 students.", "5 of the 10 come back on their own"],
-  ["Later", "Daily checks after you hand in, an email if a source falls, and a view for supervisors.", ""],
+  ["Later", "Daily checks after you hand in, and an email if a source falls.", ""],
 ];
 
 export function Roadmap() {
