@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
+import { AccountButton } from "@/app/sentry/account-button";
 import { Icon, ThemeButton } from "@/app/sentry/ui";
 import RecordTower from "./record";
 import Tower from "./tower";
@@ -20,7 +21,7 @@ export default function View() {
     <div className="sx tower-page">
       <header className="tower-top">
         <Link href="/check" className="tower-home"><Icon name="back" />My reports</Link>
-        <ThemeButton />
+        <div className="tower-tools"><ThemeButton /><AccountButton /></div>
       </header>
       <main><RecordTower key={id} id={id} /></main>
     </div>

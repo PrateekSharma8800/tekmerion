@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { AccountButton } from "@/app/sentry/account-button";
 import { Icon, ThemeButton } from "@/app/sentry/ui";
 import { checkRefs, MAX_REFS, parseDraft, type Found, type Ref } from "@/lib/draft";
 import { build, fallen, SAMPLE, stack, weakest, type Paper, type Tower as Built } from "@/lib/tower";
@@ -84,7 +85,7 @@ export default function Tower() {
           <Link href="/agents">Agents</Link>
           <Link href="/check">Check a draft</Link>
         </nav>
-        <ThemeButton />
+        <div className="tower-tools"><ThemeButton /><AccountButton /></div>
       </header>
       <main>
         <h1>Which one paper is your thesis standing on?</h1>
