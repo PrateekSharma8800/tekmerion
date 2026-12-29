@@ -7,6 +7,7 @@ import {
   type Included, type Judged, type Record_, type RecordLine,
 } from "../../lib/record";
 import { exportText, NOTICE, readReviews, type Entry } from "../../lib/decide";
+import AddPdf from "./add-pdf";
 import { Dropped, Export, Unsettled } from "./decide";
 import FindPaper from "./find";
 import SharePanel from "./share";
@@ -108,7 +109,7 @@ export default function Result({ id }: { id: string }) {
         ))}
       </div>
       {rows.length === 0 && <p>Nothing here. Open the whole report to read every line.</p>}
-      <ul>{rows.map((row) => <LineRow key={row.line.id} row={row} report={report} named={named} busy={busy} change={change} />)}</ul>
+      <ul>{rows.map((row) => <LineRow key={row.line.id} row={row} report={report} named={named} busy={busy} change={change} read={read} />)}</ul>
 
       {attention.some((r) => r.state === "falls") && (
         <div className="check-card">
@@ -176,12 +177,13 @@ function Since({ changes, report }: { changes: Changes; report: Record_ }) {
 }
 
 // One line: what it says, what it rests on with the exact quotes, and the new wording if there is one.
-function LineRow({ row, report, named, busy, change }: {
+function LineRow({ row, report, named, busy, change, read }: {
   row: Row;
   report: Record_;
   named: (source: string) => string;
   busy: boolean;
   change: Change;
+  read: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState("");
@@ -207,6 +209,10 @@ function LineRow({ row, report, named, busy, change }: {
       ))}
       {has.length === 0 && <small>No paper is cited for this line.</small>}
       {line.rests_on.length > 0 && <small>Rests on line {line.rests_on.map(number).join(", ")}</small>}
+
+      {row.state === "not_checked" && !report.saved_run && report.sources.filter((s) => has.includes(s.id) && !s.crossed_out).map((s) => (
+        <AddPdf key={s.id} report={report.id} source={s.id} name={named(s.id)} read={read} />
+      ))}
 
       <details>
         <summary>{has.length ? "Sources and quotes" : "Choose its sources"}</summary>
