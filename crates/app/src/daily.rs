@@ -1,5 +1,6 @@
 //! Work that happens away from any request: once a day, or by email.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,11 +81,19 @@ where
     H: Fetch + 'static,
 {
     let store = jobs.store();
-    let due = blocking(store.clone(), |s| s.due(RECHECK)).await?;
+    let due = blocking(store.clone(), |s| s.due(RECHECK)).await?
+        || jobs.retry_papers.lock().unwrap().is_none();
     let mut watched = blocking(store.clone(), |s| s.watched()).await?;
     if !due {
-        watched.retain(|one| one.notice == Notice::NotChecked);
+        let retry = jobs.retry_papers.lock().unwrap();
+        watched.retain(|one| {
+            one.notice == Notice::NotChecked
+                || retry
+                    .as_ref()
+                    .is_some_and(|failed| failed.contains(&one.doi))
+        });
     }
+    let mut retry = HashSet::new();
     let mut answers = 0;
     // Sorted by DOI, so a paper in many reports is asked about once.
     let papers: Vec<_> = watched.chunk_by(|a, b| a.doi == b.doi).collect();
@@ -93,6 +102,7 @@ where
         let found = jobs.check_many(&dois).await;
         for (same, found) in some.iter().zip(found) {
             if found == Notice::NotChecked {
+                retry.insert(same[0].doi.clone());
                 continue;
             }
             answers += 1;
@@ -117,13 +127,13 @@ where
             }
         }
     }
-    if !due {
-        return Ok(true);
+    if due {
+        if answers == 0 && !watched.is_empty() {
+            return Ok(false);
+        }
+        blocking(store.clone(), |s| s.done_today(RECHECK)).await?;
     }
-    if answers == 0 && !watched.is_empty() {
-        return Ok(false);
-    }
-    blocking(store.clone(), |s| s.done_today(RECHECK)).await?;
+    *jobs.retry_papers.lock().unwrap() = Some(retry);
     Ok(true)
 }
 

@@ -1,6 +1,6 @@
 //! Runs the agents for signed-in users, a few jobs at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -96,6 +96,8 @@ pub struct Jobs<T: Transport, H> {
     alerts: Arc<Alerts>,
     files: Files,
     slots: Semaphore,
+    /// Unanswered DOIs. None until the first full check after startup.
+    pub(crate) retry_papers: Mutex<Option<HashSet<String>>>,
     going: Mutex<HashMap<String, AbortHandle>>,
     /// The PDFs of the jobs that are going, by the job's id.
     added: Mutex<HashMap<String, Added>>,
@@ -133,6 +135,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             alerts: setup.alerts,
             files: Files::new(setup.program),
             slots: Semaphore::new(AT_ONCE),
+            retry_papers: Mutex::default(),
             going: Mutex::default(),
             added: Mutex::default(),
         })

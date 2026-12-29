@@ -230,6 +230,11 @@ impl Store {
     /// wrote stays.
     pub fn delete_job(&self, owner: &User, id: &str) -> Result<()> {
         self.write(|tx| {
+            tx.execute(
+                "UPDATE reports SET deleted_job_tokens = deleted_job_tokens + jobs.tokens
+                 FROM jobs WHERE reports.id = jobs.report_id AND jobs.id = ?1 AND jobs.owner = ?2",
+                [id, &owner.id],
+            )?;
             let sql = "DELETE FROM jobs WHERE id = ?1 AND owner = ?2";
             match tx.execute(sql, [id, &owner.id])? {
                 0 => Err(missing(id)),
@@ -261,7 +266,9 @@ impl Store {
         Ok(self.db().query_row(
             "SELECT
                 (SELECT coalesce(sum(tokens), 0) FROM jobs WHERE id = ?1
-                    OR report_id = (SELECT report_id FROM jobs WHERE id = ?1)),
+                    OR report_id = (SELECT report_id FROM jobs WHERE id = ?1))
+                + coalesce((SELECT deleted_job_tokens FROM reports
+                    JOIN jobs ON reports.id = jobs.report_id WHERE jobs.id = ?1), 0),
                 (SELECT coalesce(sum(tokens), 0) FROM spending WHERE day = date('now'))",
             [job],
             |r| Ok((r.get(0)?, r.get(1)?)),
