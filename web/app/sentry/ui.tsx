@@ -3,6 +3,7 @@
 import { useRef, useState, type PointerEvent } from "react";
 
 const PATHS = {
+  user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.500 20c1-3.500 4-5.500 7.500-5.500s6.500 2 7.500 5.500",
   bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0",
   home: "M4 11 12 4l8 7v9h-5v-6H9v6H4z",
   doc: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",

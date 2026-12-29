@@ -22,7 +22,7 @@ export default function Showcase() {
         <ThemeButton />
       </header>
       <div className="phones">
-        {PHONES.map((start) => <Phone key={start} start={start} report={sampleReport} crossed={crossed} onCrossed={setCrossed} />)}
+        {PHONES.map((start) => <Phone key={start} framed start={start} report={sampleReport} crossed={crossed} onCrossed={setCrossed} />)}
       </div>
     </main>
   );

@@ -31,6 +31,18 @@ const answer = (reply: Reply | null): Answer =>
     ? { ok: true, email: reply.email }
     : { ok: false, why: reply?.error ? sentence(reply.error) : NO_SERVER };
 
+// Signing in with Google comes back to /sign-in?google=<word> when it didn't work (crates/server/README.md).
+const GOOGLE: Record<string, string> = {
+  taken: "This email already has an account with a password. Sign in with that.",
+  cancelled: "You went back before choosing an account.",
+  busy: "Too many new accounts right now. Try again in an hour.",
+  failed: "That didn’t work. Try again.",
+};
+export const googleWhy = (search: string) => {
+  const word = new URLSearchParams(search).get("google") ?? "";
+  return Object.hasOwn(GOOGLE, word) ? GOOGLE[word] : "";
+};
+
 export async function getSession(): Promise<Session> {
   const reply = await call("/api/session", "GET");
   if (reply?.status === 200 && reply.email) return { state: "in", email: reply.email };

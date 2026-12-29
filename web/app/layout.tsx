@@ -7,7 +7,7 @@ import "./sentry/sentry.css";
 const redHat = localFont({ src: "./fonts/red-hat.woff2", weight: "300 700", variable: "--font-redhat" });
 
 export const metadata: Metadata = {
-  title: "Tekmerion: report",
+  title: "Tekmerion: cross out a source, see what falls",
   description: "A research report you can test. Cross out a source and see which lines fall.",
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };

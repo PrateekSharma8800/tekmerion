@@ -9,7 +9,7 @@ import { Icon } from "./ui";
 const cites = (report: Report, claimIds: string[]) => sourcesOf(report, claimIds).map((id) => `(${id})`).join(" ");
 
 // The exact words a line rests on, each with the paper they come from.
-function Quotes({ report, crossed, claimIds }: { report: Report; crossed: Crossed; claimIds: string[] }) {
+export function Quotes({ report, crossed, claimIds }: { report: Report; crossed: Crossed; claimIds: string[] }) {
   return (
     <ul className="read-quotes">
       {claimIds.map((id) => {
@@ -19,7 +19,7 @@ function Quotes({ report, crossed, claimIds }: { report: Report; crossed: Crosse
         return (
           <li key={id} data-off={off}>
             <blockquote>“{claim.quote}”</blockquote>
-            <small>({source.id}) {source.name}{source.retracted && `, retracted ${source.retracted}`}{off && ", crossed out"}</small>
+            <small><a href={source.url} target="_blank" rel="noreferrer">({source.id}) {source.name}</a>{source.retracted && `, retracted ${source.retracted}`}{off && ", crossed out"}</small>
           </li>
         );
       })}

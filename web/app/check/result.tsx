@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { count, findPaper, getChanges, getRun, headline, linkOf, looking, setDoi, summarize, type Changes, type Found, type Row, type State } from "../../lib/check";
+import { count, getChanges, getRun, headline, linkOf, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
 } from "../../lib/record";
 import { exportText, NOTICE, readReviews, type Entry } from "../../lib/decide";
+import AddPdf from "./add-pdf";
 import { Dropped, Export, Unsettled } from "./decide";
+import FindPaper from "./find";
+import SharePanel from "./share";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -110,7 +113,7 @@ export default function Result({ id }: { id: string }) {
         ))}
       </div>
       {rows.length === 0 && <p>Nothing here. Open the whole report to read every line.</p>}
-      <ul>{rows.map((row) => <LineRow key={row.line.id} row={row} report={report} named={named} busy={busy} change={change} />)}</ul>
+      <ul>{rows.map((row) => <LineRow key={row.line.id} row={row} report={report} named={named} busy={busy} change={change} read={read} />)}</ul>
 
       {attention.some((r) => r.state === "falls") && (
         <div className="check-card">
@@ -149,39 +152,10 @@ export default function Result({ id }: { id: string }) {
         </div>
       )}
 
+      <SharePanel report={report} />
+
       <Export key={exportText(report, standing, got.log)} report={report} standing={standing} log={got.log} />
     </article>
-  );
-}
-
-// A reference without a DOI can't be checked for a retraction. We look for the paper, and the user says which one it is.
-function FindPaper({ report, source, busy, change, after }: { report: string; source: string; busy: boolean; change: Change; after: () => Promise<void> }) {
-  const [found, setFound] = useState<Found[] | null>(null);
-  const [say, setSay] = useState("");
-  const [asking, setAsking] = useState(false);
-
-  async function find() {
-    setAsking(true);
-    setSay("");
-    const got = await findPaper(report, source);
-    setAsking(false);
-    setFound(got.ok ? got.data.found : null);
-    setSay(!got.ok ? got.why : got.data.why ?? (got.data.found.length ? "Is one of these your paper?" : "We didn’t find it in Crossref. That doesn’t make it wrong: many books and reports are not listed there."));
-  }
-
-  return (
-    <div className="check-find">
-      <button type="button" className="check-back" disabled={asking || busy} onClick={() => void find()}>{asking ? "Looking…" : "Find this paper"}</button>
-      {say && <p role="status">{say}</p>}
-      {found?.map((f) => (
-        <div key={f.doi} className="check-source">
-          <a href={linkOf({ url: null, doi: f.doi })!} target="_blank" rel="noreferrer">{f.title}</a>
-          <small>{[f.authors.length > 2 ? `${f.authors[0]} et al.` : f.authors.join(" and "), f.year, f.journal].filter(Boolean).join(", ")}</small>
-          <small data-notice={f.notice}>{NOTICE[f.notice]}</small>
-          <button type="button" className="check-back" disabled={busy} onClick={() => void change(() => setDoi(report, source, f.doi)).then((ok) => { if (ok) void after(); })}>This is my paper</button>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -208,12 +182,13 @@ function Since({ changes, report }: { changes: Changes; report: Record_ }) {
 }
 
 // One line: what it says, what it rests on with the exact quotes, and the new wording if there is one.
-function LineRow({ row, report, named, busy, change }: {
+function LineRow({ row, report, named, busy, change, read }: {
   row: Row;
   report: Record_;
   named: (source: string) => string;
   busy: boolean;
   change: Change;
+  read: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState("");
@@ -230,19 +205,27 @@ function LineRow({ row, report, named, busy, change }: {
   return (
     <li className="check-card" data-bad={row.bad}>
       <small>Line {row.number}: {STATE[row.state]}</small>
-      {row.flagged.map((s) => (
-        <b key={s.id} className="check-flag">{s.notice === "retracted" ? "Cites a retracted paper" : "Cites a paper with an expression of concern"} {named(s.id)}</b>
-      ))}
       <p>{line.text} {has.map(named).join(" ")}</p>
+      {/* What was found is said here, before anything is opened. */}
+      {report.sources.filter((s) => has.includes(s.id) && (s.notice === "retracted" || s.notice === "concern")).map((s) => (
+        <p key={s.id} className="check-flag" data-off={s.crossed_out}>
+          {s.notice === "retracted" ? "Retracted paper" : "Paper with an expression of concern"}: {named(s.id)}{s.crossed_out && ", which you crossed out"}
+        </p>
+      ))}
+      {has.length === 0 && <small>No paper is cited for this line.</small>}
       {line.rests_on.length > 0 && <small>Rests on line {line.rests_on.map(number).join(", ")}</small>}
 
+      {row.state === "not_checked" && !report.saved_run && report.sources.filter((s) => has.includes(s.id) && !s.crossed_out).map((s) => (
+        <AddPdf key={s.id} report={report.id} source={s.id} name={named(s.id)} read={read} />
+      ))}
+
       <details>
-        <summary className="check-more">{has.length ? "Sources and quotes" : "No paper is cited for this line"}</summary>
+        <summary>{has.length ? "Sources and quotes" : "Choose its sources"}</summary>
         {report.sources.filter((s) => has.includes(s.id)).map((s) => {
           const quotes = report.claims.filter((c) => c.source_id === s.id && c.quote && line.claims.includes(c.id));
           return (
             <div key={s.id} className="check-source" data-off={s.crossed_out}>
-              <span>{named(s.id)} {s.title}</span>
+              <span>{named(s.id)} {linkOf(s) ? <a href={linkOf(s)!} target="_blank" rel="noreferrer">{s.title}</a> : s.title}</span>
               <small data-notice={s.notice}>{NOTICE[s.notice]}{s.crossed_out && ", crossed out"}</small>
               {quotes.length ? quotes.map((c) => <blockquote key={c.id}>“{c.quote}”</blockquote>) : <small>No quote saved yet.</small>}
             </div>

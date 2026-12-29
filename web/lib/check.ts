@@ -51,12 +51,6 @@ export const resume = (id: string) => call<Job>(`/api/runs/${at(id)}/resume`, { 
 export const getReport = (id: string) => call<Report>(`/api/reports/${at(id)}`);
 export const getStanding = (id: string) => call<Standing[]>(`/api/reports/${at(id)}/standing`);
 
-// Papers in Crossref that may be a reference without a DOI. Only the user says which one it is.
-export type Found = { doi: string; title: string; authors: string[]; year: number | null; journal: string | null; notice: Notice };
-export const findPaper = (id: string, source: string) => call<{ found: Found[]; why: string | null }>(`/api/reports/${at(id)}/sources/${at(source)}/lookup`);
-export const setDoi = (id: string, source: string, doi: string) => call<Source>(`/api/reports/${at(id)}/sources/${at(source)}/doi`, json("PUT", { doi }));
-
-export const linkOf = (s: { url: string | null; doi: string | null }) => s.url ?? (s.doi ? `https://doi.org/${encodeURI(s.doi)}` : null);
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** True while a paper with a DOI is still being looked up. */
@@ -111,3 +105,6 @@ export type Changes = {
 export const listReports = () => call<Overview[]>("/api/reports");
 export const deleteReport = (id: string) => call<null>(`/api/reports/${at(id)}`, { method: "DELETE" });
 export const getChanges = (id: string) => call<Changes | null>(`/api/reports/${at(id)}/changes`);
+
+/** Where a paper can be read. A pasted draft often gives only its DOI. */
+export const linkOf = (s: Pick<Source, "url" | "doi">) => s.url ?? (s.doi ? `https://doi.org/${encodeURIComponent(s.doi).replaceAll("%2F", "/")}` : null);

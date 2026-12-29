@@ -81,3 +81,15 @@ test("a paper with only a DOI has a link too", () => {
   assert.equal(linkOf({ url: "https://x.org", doi: "10.1/a" }), "https://x.org");
   assert.equal(linkOf({ url: null, doi: null }), null);
 });
+
+test("a retracted paper the user crossed out no longer asks for attention", () => {
+  const crossed = { ...report, sources: [{ ...report.sources[0], crossed_out: true }, report.sources[1]] };
+  assert.deepEqual(summarize(crossed, standing).attention.map((r) => r.number), [3]);
+});
+
+test("a paper with only a DOI still has a link", () => {
+  assert.equal(linkOf(report.sources[0]), "https://doi.org/10.1/a");
+  assert.equal(linkOf({ ...report.sources[0], doi: "10.1/a#b" }), "https://doi.org/10.1/a%23b");
+  assert.equal(linkOf({ ...report.sources[0], url: "https://x.test" }), "https://x.test");
+  assert.equal(linkOf({ ...report.sources[0], doi: null }), null);
+});
