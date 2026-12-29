@@ -61,3 +61,4 @@
 .share label { margin-top: 8px; }
 .share h4 { margin: 16px 0 0; font-size: 16px; font-weight: 600; }
 .share-comment { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); overflow-wrap: anywhere; }
+.check-actions-top { display: flex; gap: 12px; }

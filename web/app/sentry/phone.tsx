@@ -10,6 +10,7 @@ import Overlays from "./overlays";
 import ReadReport from "./report";
 import Sources from "./sources";
 import { AgentsPitch, INTRO, Problem, Roadmap, TowerPitch } from "./story";
+import { AccountButton } from "./account-button";
 import { Icon, ThemeButton, type IconName } from "./ui";
 import { useSentry, type Tab } from "./use-sentry";
 import Welcome from "./welcome";
@@ -51,6 +52,7 @@ export default function Phone({ report, crossed, onCrossed, start, framed }: {
           <span className="avatar"><Icon name="quote" /></span>
           <h2 aria-hidden="true" />
           <ThemeButton />
+          {!framed && <AccountButton />}
         </header>
         <Screen className="screen">
           <Welcome app={app} onStart={() => enter("home")} />
@@ -71,6 +73,7 @@ export default function Phone({ report, crossed, onCrossed, start, framed }: {
         )}
         <Title key={tab}>{meta.title}</Title>
         <ThemeButton />
+        {!framed && <AccountButton />}
         <button type="button" className="round bell" aria-label={`Alerts: ${hit.length}`} onClick={() => setSheet({ kind: "alerts" })}>
           <span key={`bell-${hit.length}`} data-ring={hit.length > 0}><Icon name="bell" /></span>
           {hit.length > 0 && <b key={`count-${hit.length}`} className="badge">{hit.length}</b>}

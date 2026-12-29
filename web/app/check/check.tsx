@@ -6,6 +6,7 @@ import { getSession, type Session } from "../../lib/account";
 import { approve, ask, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
 import type { Run as Snapshot } from "../../lib/run";
 import { addRun, fromRuns, openSavedRun } from "../../lib/watch";
+import { AccountButton } from "../sentry/account-button";
 import { ThemeButton } from "../sentry/ui";
 import Watch, { Steps } from "./watch";
 import Mine from "./mine";
@@ -38,7 +39,7 @@ export default function Check() {
     <div className="sx check">
       <header>
         <h1><Link href="/">Tekmerion</Link></h1>
-        <ThemeButton />
+        <div className="check-actions-top"><ThemeButton /><AccountButton /></div>
       </header>
       <main>
         {!session && <p role="status">Checking…</p>}
