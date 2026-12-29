@@ -20,6 +20,7 @@ export default function Page() {
           <li>Your account: your email, and a scrambled form (hash) of your password, never the password itself.</li>
           <li>If you sign in with Google: your email and Google&apos;s id for you. We ask Google for nothing else.</li>
           <li>Your work: the drafts, questions and reports you save.</li>
+          <li>If you share a report: anyone with its link can read it and comment. We keep the comments and the names typed with them.</li>
           <li>One cookie that keeps you signed in for up to 30 days. Your browser also remembers the light or dark theme.</li>
         </ul>
 

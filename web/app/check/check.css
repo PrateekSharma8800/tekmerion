@@ -57,3 +57,7 @@
 .sx.check .check-card .check-go { margin-top: 8px; }
 .sx.check .check-flag { color: var(--s-bad); font-weight: 600; }
 .sx.check .check-flag[data-off="true"] { color: var(--s-soft); font-weight: 400; }
+.share { min-width: 0; }
+.share label { margin-top: 8px; }
+.share h4 { margin: 16px 0 0; font-size: 16px; font-weight: 600; }
+.share-comment { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); overflow-wrap: anywhere; }
