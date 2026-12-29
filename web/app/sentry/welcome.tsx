@@ -29,7 +29,7 @@ export default function Welcome({ app, onStart }: { app: Sentry; onStart: () => 
         <p className="about">For students and researchers writing a literature review: when a paper is retracted, see which of your lines just lost their proof.</p>
         <div className="welcome-actions">
           <button type="button" className="primary" onClick={onStart}>Try the demo</button>
-          <Link href="/tower" className="ghost">Check your own draft</Link>
+          <Link href="/check" className="ghost">Check your own draft</Link>
         </div>
         <small>The demo is a sample report, written by hand from real papers.</small>
       </div>
