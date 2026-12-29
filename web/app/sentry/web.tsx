@@ -195,6 +195,7 @@ export default function Web({ report, crossed, onCrossed, start }: {
         <nav aria-label="More">
           <Link href="/tower">Tower</Link>
           <Link href="/check">Check a draft</Link>
+          <Link href="/privacy">Privacy</Link>
           <a href="https://github.com/piyushgargog/tekmerion" target="_blank" rel="noreferrer">Code on GitHub</a>
         </nav>
         Sample report, written by hand from real papers. No AI made it.
