@@ -36,7 +36,7 @@ The claim record is shared by everyone. Don't change its shape without telling t
 
 1. Install Rust from [rustup.rs](https://rustup.rs). On Windows, say yes when it offers the Visual Studio C++ Build Tools.
 2. Install [Node.js](https://nodejs.org) if you work on `web/`.
-3. `git clone https://github.com/piyushgargog/tekmerion.git`
+3. `git clone https://github.com/PrateekSharma8800/tekmerion.git`
 4. Put your keys in a file called `.env`. Git ignores it.
 
 Before you push Rust code, run `cargo fmt`, `cargo clippy` and `cargo test`.
