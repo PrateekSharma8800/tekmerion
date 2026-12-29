@@ -9,6 +9,7 @@ import {
 import { exportText, NOTICE, readReviews, type Entry } from "../../lib/decide";
 import { Dropped, Export, Unsettled } from "./decide";
 import FindPaper from "./find";
+import SharePanel from "./share";
 
 const STATE: Record<State, string> = {
   stands: "Stands", not_checked: "Not checked", falls: "Falls", check_again: "Look again", no_source: "No source", dropped: "Dropped",
@@ -145,6 +146,8 @@ export default function Result({ id }: { id: string }) {
           {included.unchecked.map((u) => <small key={u.source}>{named(u.source)} could not be checked for this: {u.why}</small>)}
         </div>
       )}
+
+      <SharePanel report={report} />
 
       <Export key={exportText(report, standing)} report={report} standing={standing} />
     </article>
