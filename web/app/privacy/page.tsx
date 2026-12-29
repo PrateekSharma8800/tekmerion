@@ -28,6 +28,7 @@ export default function Page() {
         <ul>
           <li>To check for retractions we send a paper&apos;s DOI to Crossref. To find a paper without a DOI, we send that one reference.</li>
           <li>The words of a draft are not sent to any AI model.</li>
+          <li>If you add the PDF of a paper, its text goes to the AI services from Google and Groq. The file is not kept.</li>
           <li>If you ask a question, AI services from Google and Groq get its text, and paper libraries such as OpenAlex and arXiv get search words. They may keep what we send, so don&apos;t put anything private in a question.</li>
           <li>The website runs on Vercel and the server on Railway.</li>
           <li>If we email you about a retraction or a new password, a mail service carries it.</li>

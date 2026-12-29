@@ -62,3 +62,10 @@
 .share h4 { margin: 16px 0 0; font-size: 16px; font-weight: 600; }
 .share-comment { display: grid; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--s-edge); overflow-wrap: anywhere; }
 .check-actions-top { display: flex; gap: 12px; }
+.add-pdf { margin-top: 8px; }
+.sx.check .add-pdf-pick { display: inline-flex; align-items: center; color: var(--s-ink); font-size: 14px; cursor: pointer; }
+.add-pdf-pick[data-busy="true"] { opacity: 0.6; cursor: progress; }
+/* The input stays reachable by keyboard: it is see-through, not hidden. */
+.add-pdf-pick { position: relative; }
+.sx.check .add-pdf-pick input { position: absolute; inset: 0; width: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
+.add-pdf-pick:focus-within { outline: 2px solid var(--s-on); outline-offset: 2px; }
