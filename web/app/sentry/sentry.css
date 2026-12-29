@@ -42,7 +42,7 @@ body { margin: 0; }
 }
 .island { flex: none; align-self: center; width: 96px; height: 26px; margin-top: 8px; border-radius: 20px; background: #000; }
 .top { display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px; }
-.top h2 { flex: 1; min-width: 0; font-size: 17px; font-weight: 500; animation: s-in 0.35s backwards; }
+.top :is(h1, h2) { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 500; animation: s-in 0.35s backwards; }
 .avatar { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: #fff; background: linear-gradient(140deg, #7fae5e, #35611f); }
 .sx .round {
   display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; color: var(--s-ink);
@@ -52,7 +52,7 @@ body { margin: 0; }
 .sx .bell { position: relative; }
 .bell > span { display: grid; transform-origin: 50% 10%; }
 .bell > span[data-ring="true"] { animation: s-ring 1s 0.1s; }
-.sx .badge { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; font-size: 10px; font-weight: 600; color: #fff; background: var(--s-red); animation: s-pop 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.sx .badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; font-size: 11px; font-weight: 600; color: #fff; background: var(--s-red); animation: s-pop 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
 .bell .badge { position: absolute; top: -4px; right: -3px; }
 
 .screen { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 14px 96px; scrollbar-width: none; animation: s-screen 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
@@ -127,7 +127,8 @@ body { margin: 0; }
 .device .card-foot { grid-column: 1 / -1; }
 .device[data-off="true"] :is(.card-title, .card-foot) { opacity: 0.55; }
 .sx .toggle { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--s-card2); border: 1px solid var(--s-edge); transition: background 0.3s; }
-.toggle::after { content: ""; position: absolute; inset: -10px 0; }
+.toggle::after, .swatches button::after { content: ""; position: absolute; inset: -10px 0; }
+.swatches button::after { inset: -5px; }
 .toggle span { position: absolute; top: 2px; left: 2px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #333; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); transition: transform 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
 .sx .toggle[aria-checked="true"] { background: var(--s-green); }
 .toggle[aria-checked="true"] span { transform: translateX(20px); }
@@ -174,7 +175,7 @@ body { margin: 0; }
 .verdict[data-state="falls"] p { text-decoration: line-through var(--s-bad) 2px; color: var(--s-soft); }
 .verdict .repair { margin-top: 8px; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--s-green) 24%, transparent); color: var(--s-ink); animation: s-in 0.5s 0.3s backwards; }
 .swatches { display: flex; justify-content: center; gap: 12px; }
-.sx .swatches button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--s-edge); transition: transform 0.3s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.sx .swatches button { position: relative; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--s-edge); transition: transform 0.3s cubic-bezier(0.3, 1.8, 0.5, 1); }
 .sx .swatches button[aria-pressed="true"] { transform: scale(1.2); box-shadow: 0 0 0 2px var(--s-phone), 0 0 0 4px var(--s-ink); }
 .pills { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sx .pill { display: flex; gap: 8px; align-items: center; min-height: 52px; padding: 5px 12px 5px 6px; border-radius: 28px; text-align: left; background: var(--s-card); border: 1px solid var(--s-edge); transition: transform 0.15s, background 0.3s; }
@@ -609,6 +610,11 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 
 /* Lists lose their margin above, so they need it back to sit in the middle of a wide screen. */
 .sx .full-body > :is(ol, ul, p) { margin-inline: auto; }
+
+/* Links are small words: give a finger more room than the letters take. */
+.read-quotes small a { display: inline-block; padding: 12px 0; margin: -8px 0; }
+.sx .read-sources a { min-height: 44px; }
+.sx .web > footer a { min-width: 44px; padding: 12px 0; }
 
 /* The frames on /mobile sit in a wide window, so their text must not grow with it. */
 .sx.showcase .welcome h1 { font-size: 34px; }

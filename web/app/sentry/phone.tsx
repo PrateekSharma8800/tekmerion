@@ -23,12 +23,17 @@ export const TABS: { id: Tab; icon: IconName; label: string; title: string }[] =
 ];
 
 // The mobile layout.
-export default function Phone({ report, crossed, onCrossed, start }: {
+export default function Phone({ report, crossed, onCrossed, start, framed }: {
   report: Report;
   crossed: Crossed;
   onCrossed: (next: Crossed) => void;
   start: Tab;
+  framed?: boolean; // drawn inside the /mobile page, which has its own main and h1
 }) {
+  const Screen = framed ? "div" : "main";
+  const Title = framed ? "h2" : "h1";
+  // A named region only where there are several phones: main must not sit inside one.
+  const Root = framed ? "section" : "div";
   const app = useSentry(report, crossed, onCrossed, start);
   const { tab, setTab, source, setSource, line, setLine, mode, setMode, run, setRun, hit, change, toggle, openLine, setSheet } = app;
   const meta = TABS.find((t) => t.id === tab)!;
@@ -40,23 +45,23 @@ export default function Phone({ report, crossed, onCrossed, start }: {
       setWelcome(false);
     };
     return (
-      <section className="phone" aria-label="Phone showing Welcome">
+      <Root className="phone" aria-label={framed ? "Phone showing Welcome" : undefined}>
         <div className="island" />
         <header className="top">
           <span className="avatar"><Icon name="quote" /></span>
           <h2 aria-hidden="true" />
           <ThemeButton />
         </header>
-        <div className="screen">
+        <Screen className="screen">
           <Welcome app={app} onStart={() => enter("home")} />
-        </div>
+        </Screen>
         <Overlays app={app} />
-      </section>
+      </Root>
     );
   }
 
   return (
-    <section className="phone" aria-label={`Phone showing ${meta.label}`}>
+    <Root className="phone" aria-label={framed ? `Phone showing ${meta.label}` : undefined}>
       <div className="island" />
       <header className="top">
         {tab === "home" ? (
@@ -64,7 +69,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
         ) : (
           <button type="button" className="round" aria-label="Back to home" onClick={() => setTab("home")}><Icon name="back" /></button>
         )}
-        <h2 key={tab}>{meta.title}</h2>
+        <Title key={tab}>{meta.title}</Title>
         <ThemeButton />
         <button type="button" className="round bell" aria-label={`Alerts: ${hit.length}`} onClick={() => setSheet({ kind: "alerts" })}>
           <span key={`bell-${hit.length}`} data-ring={hit.length > 0}><Icon name="bell" /></span>
@@ -72,7 +77,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
         </button>
       </header>
 
-      <div className="screen" key={tab}>
+      <Screen className="screen" key={tab}>
         {tab === "home" && (
           <>
             <p className="question">{INTRO.demo}</p>
@@ -91,7 +96,7 @@ export default function Phone({ report, crossed, onCrossed, start }: {
         {tab === "lines" && <Control report={report} crossed={crossed} line={line} onLine={setLine} onChange={change} mode={mode} onMode={setMode} />}
         {tab === "sources" && <Sources report={report} crossed={crossed} onToggle={toggle} onMore={(id) => setSheet({ kind: "source", id })} />}
         {tab === "agents" && <Agents view={run} onView={setRun} />}
-      </div>
+      </Screen>
 
       <nav className="dock" aria-label="Screens">
         {TABS.map((t) => (
@@ -102,6 +107,6 @@ export default function Phone({ report, crossed, onCrossed, start }: {
       </nav>
 
       <Overlays app={app} />
-    </section>
+    </Root>
   );
 }
