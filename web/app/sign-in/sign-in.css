@@ -24,3 +24,4 @@
 .account-off { display: grid; gap: 8px; font-size: 14px; }
 .sx.account main .account-next { display: grid; place-items: center; min-height: 52px; border-radius: 26px; background: var(--s-green); color: #fff; font-weight: 600; text-decoration: none; }
 .account-privacy { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; color: var(--s-soft); font-size: 14px; }
+.sx .account-skip { min-height: 48px; padding: 0 24px; border: 1px solid var(--s-on); border-radius: 24px; font-weight: 600; }
