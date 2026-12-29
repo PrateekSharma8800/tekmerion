@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Crossed } from "@/lib/crossed";
 import type { Report } from "@/lib/types";
@@ -171,6 +172,7 @@ export default function Web({ report, crossed, onCrossed, start }: {
                 <Icon name={t.icon} />{t.label}
               </button>
             ))}
+            <Link href="/tower"><Icon name="lines" />Tower</Link>
           </nav>
           <div className="web-actions">
             <ThemeButton />
@@ -189,7 +191,14 @@ export default function Web({ report, crossed, onCrossed, start }: {
         {tab === "sources" && <SourcesBoard app={app} />}
         {tab === "agents" && <AgentsBoard app={app} />}
       </main>
-      <footer>Sample report, written by hand from real papers. No AI made it.</footer>
+      <footer>
+        <nav aria-label="More">
+          <Link href="/tower">Tower</Link>
+          <Link href="/check">Check a draft</Link>
+          <a href="https://github.com/piyushgargog/tekmerion" target="_blank" rel="noreferrer">Code on GitHub</a>
+        </nav>
+        Sample report, written by hand from real papers. No AI made it.
+      </footer>
 
       <Overlays app={app} />
     </div>

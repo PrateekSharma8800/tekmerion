@@ -78,6 +78,12 @@ export default function Tower() {
     <div className="sx tower-page">
       <header className="tower-top">
         <Link href="/" className="tower-home"><Icon name="back" />Tekmerion</Link>
+        <nav aria-label="Screens">
+          <Link href="/">Home</Link>
+          <Link href="/tower" aria-current="page">Tower</Link>
+          <Link href="/agents">Agents</Link>
+          <Link href="/check">Check a draft</Link>
+        </nav>
         <ThemeButton />
       </header>
       <main>

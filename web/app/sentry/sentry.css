@@ -554,7 +554,17 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 .sx .demo-lines button[data-state="falls"] { border-color: var(--s-bad); background: color-mix(in srgb, var(--s-red) 16%, transparent); animation: s-shake 0.5s; }
 .demo-lines button[data-state="falls"] .demo-text > span { text-decoration: line-through var(--s-bad) 2px; color: var(--s-soft); }
 .sx .demo-lines button[data-state="check"] { border-color: var(--s-warn); background: color-mix(in srgb, var(--s-warn) 12%, transparent); }
-.web .demo-lines li:nth-child(3) button { transition-delay: 0.25s; }
+/* A cross-out runs down the page: each line that changed follows the one above it. */
+.sx .demo-lines button[data-changed="true"] { animation-delay: calc(var(--i) * 90ms); animation-fill-mode: backwards; transition-delay: calc(var(--i) * 90ms); }
+.demo-lines button[data-state="falls"] .demo-text > span { animation: s-strike 0.45s calc(var(--i) * 90ms + 0.15s) backwards; }
+@keyframes s-strike { from { text-decoration-color: transparent; } }
+.demo-answer { font-size: 12px; font-weight: 600; color: var(--s-on); animation: s-in 0.35s backwards; }
+.demo-answer[data-status="retracted"], .demo-answer[data-status="notice"] { color: var(--s-bad); }
+.demo-answer[data-status="concern"], .demo-answer[data-status="unknown"] { color: var(--s-warn); }
+.sx .demo-ask:enabled { border-color: var(--s-on); font-weight: 600; }
+.sx .demo-ask[aria-busy="true"] { opacity: 1; cursor: progress; animation: s-blink 1.2s infinite; }
+.sx .demo-said { color: var(--s-warn); }
+.demo-said:empty { display: none; }
 
 /* The proof of one line */
 .proof-card { display: grid; gap: 10px; justify-items: start; padding: 22px; border-radius: 24px; background: var(--s-card); border: 1px solid var(--s-edge); }
@@ -591,6 +601,11 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
   .web .demo-lines small { font-size: 11px; }
   .web .demo .note { display: none; }
 }
+
+.sx .web-nav a { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 24px; color: var(--s-soft); text-decoration: none; }
+.sx .web-nav a:hover { color: var(--s-ink); }
+.web > footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; margin-bottom: 6px; }
+.web > footer a { display: inline-block; padding: 6px 0; color: var(--s-ink); }
 
 /* Lists lose their margin above, so they need it back to sit in the middle of a wide screen. */
 .sx .full-body > :is(ol, ul, p) { margin-inline: auto; }
@@ -654,7 +669,8 @@ html:has(.web) { scroll-behavior: smooth; scroll-snap-type: y proximity; }
 .web .popup { left: auto; width: 360px; right: 16px; }
 @keyframes s-toast-web { 0% { transform: translateX(120%); opacity: 0; } 12%, 88% { transform: none; opacity: 1; } 100% { transform: translateX(120%); opacity: 0; } }
 @media (max-width: 1060px) {
-  .sx .web-nav button { padding: 0 12px; }
+  .sx .web-nav :is(button, a) { padding: 0 12px; }
+  .web-nav svg { display: none; }
 }
 
 /* On a small screen the phone app is the page. Keep in step with app.tsx. */

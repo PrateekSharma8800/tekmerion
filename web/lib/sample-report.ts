@@ -5,9 +5,9 @@ import type { Report } from "./types.ts";
 export const sampleReport: Report = {
   question: "Does using AI help students learn?",
   sources: [
-    { id: "1", name: "Wang and Fan 2025", short: "Wang", about: "Combines 51 studies", retracted: "April 2026", url: "https://doi.org/10.1057/s41599-025-04787-y" },
-    { id: "2", name: "Kestin et al. 2025", short: "Kestin", about: "Harvard physics trial", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC12179260/" },
-    { id: "3", name: "Bastani et al. 2025", short: "Bastani", about: "Nearly 1,000 maths students", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC12232635/" },
+    { id: "1", name: "Wang and Fan 2025", short: "Wang", about: "Combines 51 studies", retracted: "April 2026", url: "https://doi.org/10.1057/s41599-025-04787-y", doi: "10.1057/s41599-025-04787-y" },
+    { id: "2", name: "Kestin et al. 2025", short: "Kestin", about: "Harvard physics trial", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC12179260/", doi: "10.1038/s41598-025-97652-6" },
+    { id: "3", name: "Bastani et al. 2025", short: "Bastani", about: "Nearly 1,000 maths students", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC12232635/", doi: "10.1073/pnas.2422633122" },
     { id: "4", name: "LLAMA LIMA 2026", short: "LLAMA", about: "Combines 37 maths studies, not peer reviewed yet", includes: ["3"], url: "https://arxiv.org/abs/2601.18685" },
   ],
   claims: [
