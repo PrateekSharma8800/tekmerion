@@ -1,6 +1,6 @@
 //! Runs the agents for signed-in users, a few jobs at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -96,6 +96,8 @@ pub struct Jobs<T: Transport, H> {
     alerts: Arc<Alerts>,
     files: Files,
     slots: Semaphore,
+    /// Unanswered DOIs. None until the first full check after startup.
+    pub(crate) retry_papers: Mutex<Option<HashSet<String>>>,
     going: Mutex<HashMap<String, AbortHandle>>,
     /// The PDFs of the jobs that are going, by the job's id.
     added: Mutex<HashMap<String, Added>>,
@@ -133,6 +135,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             alerts: setup.alerts,
             files: Files::new(setup.program),
             slots: Semaphore::new(AT_ONCE),
+            retry_papers: Mutex::default(),
             going: Mutex::default(),
             added: Mutex::default(),
         })
@@ -249,8 +252,8 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         if found == Notice::NotChecked {
             return Ok(saved);
         }
-        let who = Who::Agent("Retraction check");
-        let save = move |s: Store| s.set_notice(&report, &source, found, None, who);
+        let doi = doi.to_owned();
+        let save = move |s: Store| s.save_lookup(&report, &source, &doi, found);
         blocking(self.store.clone(), save).await
     }
 
@@ -271,10 +274,9 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
                 let found = jobs.check_many(&dois).await;
                 let id = id.clone();
                 let save = move |s: Store| {
-                    let who = Who::Agent("Retraction check");
-                    for (source, found) in sources.iter().zip(found) {
+                    for ((source, doi), found) in sources.iter().zip(&dois).zip(found) {
                         if found != Notice::NotChecked {
-                            s.set_notice(&id, source, found, None, who)?;
+                            s.save_lookup(&id, source, doi, found)?;
                         }
                     }
                     Ok(())
@@ -312,10 +314,8 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         let private_ai = self.private_ai;
         let work = move |s: Store| {
             let found = s.get(&report)?;
-            if found.kind == Kind::Draft && !private_ai {
-                let why = "a private draft can't go to the free AI we use now, \
-                    so the agents can't look for new proof for it";
-                return Err(Problem::Invalid(why.to_string()).into());
+            if let Some(why) = refused(&found, JobKind::Repair, private_ai) {
+                return Err(Problem::Invalid(why).into());
             }
             s.start_job(&user, JobKind::Repair, &found.title, Some(&report))
         };
@@ -336,9 +336,8 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             if found.saved_run.is_some() {
                 return no("a saved run is a copy of the past, so it can't be checked again");
             }
-            if !private_ai {
-                return no("a private draft can't go to the free AI we use now, \
-                    so its lines can't be checked against the papers yet");
+            if let Some(why) = refused(&found, JobKind::Check, private_ai) {
+                return Err(Problem::Invalid(why).into());
             }
             s.start_job(&user, JobKind::Check, &found.title, Some(&report))
         };
@@ -368,9 +367,8 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         if draft.saved_run.is_some() {
             return no("a saved run is a copy of the past, so nothing can be added to it");
         }
-        if !self.private_ai {
-            return no("a private draft can't go to the free AI we use now, \
-                so its lines can't be checked against a PDF yet");
+        if let Some(why) = refused(&draft, JobKind::Pdf, self.private_ai) {
+            return Err(Problem::Invalid(why).into());
         }
         can_add(&draft, &source)?;
         let text = self.files.read_pdf(&user, file).await?;
@@ -381,8 +379,9 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         let title = draft.title;
         let work = move |s: Store| s.start_job(&user, JobKind::Pdf, &title, Some(&report));
         let job = blocking(self.store.clone(), work).await?;
-        self.added()
-            .insert(job.id.clone(), Added::new(source, &text));
+        let mut added = Added::new(source, &text);
+        added.doi = cited.and_then(|s| s.doi.clone());
+        self.added().insert(job.id.clone(), added);
         self.start(&job.id);
         Ok(Adding::Started(job))
     }
@@ -396,9 +395,8 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             if found.saved_run.is_some() {
                 return no("a saved run is a copy of the past, so nothing can be added to it");
             }
-            if found.kind == Kind::Draft && !private_ai {
-                return no("a private draft can't go to the free AI we use now, \
-                    so the agents can't look for a second paper for it");
+            if let Some(why) = refused(&found, JobKind::Second, private_ai) {
+                return Err(Problem::Invalid(why).into());
             }
             s.start_job(&user, JobKind::Second, &found.title, Some(&report))
         };
@@ -575,6 +573,17 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
     async fn steps(&self, id: &str) -> Result<(JobState, Option<String>), Error> {
         let store = |e: server::Error| Error::Store(e.to_string());
         let job = self.store.job(id).map_err(store)?;
+        // The setting may have changed since this job was queued.
+        if !self.private_ai
+            && let Some(report) = &job.report
+            && let Some(why) = refused(
+                &self.store.get(report).map_err(store)?,
+                job.kind,
+                self.private_ai,
+            )
+        {
+            return Ok((JobState::Failed, Some(why)));
+        }
         if let (JobKind::Repair, Some(report)) = (job.kind, &job.report) {
             let proof = find_proof(
                 &self.team.models,
@@ -594,11 +603,6 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         }
 
         if let (JobKind::Check, Some(report)) = (job.kind, &job.report) {
-            // It may have been switched off since the job was made.
-            if !self.private_ai {
-                let why = "a private draft can't go to the free AI we use now";
-                return Err(Error::Api(why.into()));
-            }
             let (models, web) = (&self.team.models, self.team.search.web());
             let say = check(models, &self.library, web, &self.store, id, report).await?;
             self.store
@@ -733,6 +737,22 @@ fn second_said(found: &SecondSearch) -> String {
         true => "No line that is still up has only one paper, so nothing was searched.".into(),
         false => say.join(" "),
     }
+}
+
+fn refused(report: &Report, kind: JobKind, private_ai: bool) -> Option<String> {
+    if private_ai || report.kind != Kind::Draft {
+        return None;
+    }
+    let reason = match kind {
+        JobKind::Repair => "the agents can't look for new proof for it",
+        JobKind::Check => "its lines can't be checked against the papers yet",
+        JobKind::Pdf => "its lines can't be checked against a PDF yet",
+        JobKind::Second => "the agents can't look for a second paper for it",
+        JobKind::Report => return None,
+    };
+    Some(format!(
+        "a private draft can't go to the free AI we use now, so {reason}"
+    ))
 }
 
 fn saving(e: Error) -> server::Error {

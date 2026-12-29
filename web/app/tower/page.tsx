@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Tower from "./tower";
+import View from "./view";
 import "./tower.css";
 
 export const metadata: Metadata = {
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <Tower />;
+  return <View />;
 }

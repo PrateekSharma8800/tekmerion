@@ -1,12 +1,15 @@
 //! Reads Word (.docx) and PDF drafts into lines, citations and references.
 //! Files are size-limited and treated as untrusted.
 
+use std::collections::HashMap;
 use std::io::Read;
+use std::sync::LazyLock;
 
 use flate2::read::DeflateDecoder;
+use regex::Regex;
 use roxmltree::Document;
 
-use crate::draft::{Draft, parse_draft, parse_draft_with_notes};
+use crate::draft::{Draft, find_dois, parse_draft, parse_draft_with_notes};
 
 /// Maximum accepted draft file size (10 MB).
 pub const MAX_DRAFT_BYTES: usize = 10 * 1024 * 1024;
@@ -36,13 +39,269 @@ pub fn read_pdf_text(bytes: &[u8]) -> Result<String, String> {
         return Err("the file is not a valid PDF".into());
     }
     let owned = bytes.to_vec();
-    let text = std::panic::catch_unwind(move || pdf_extract::extract_text_from_mem(&owned))
-        .map_err(|_| "the PDF could not be read".to_string())?
-        .map_err(|e| format!("the PDF could not be read: {e}"))?;
+    let pages =
+        std::panic::catch_unwind(move || pdf_extract::extract_text_from_mem_by_pages(&owned))
+            .map_err(|_| "the PDF could not be read".to_string())?
+            .map_err(|e| format!("the PDF could not be read: {e}"))?;
+    let text = if pages.is_empty() {
+        let fallback = bytes.to_vec();
+        std::panic::catch_unwind(move || pdf_extract::extract_text_from_mem(&fallback))
+            .map_err(|_| "the PDF could not be read".to_string())?
+            .map_err(|e| format!("the PDF could not be read: {e}"))?
+    } else {
+        strip_page_furniture(&pages)
+    };
     if text.trim().is_empty() {
         return Err("the PDF holds no readable text".into());
     }
     Ok(text)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageNumKind {
+    Bare,
+    PageWord,
+    OfTotal(u32),
+    PageOfTotal(u32),
+}
+
+/// One row of a page, and whether an empty row stood before it.
+struct Row<'a> {
+    text: &'a str,
+    gap: bool,
+}
+
+fn page_rows(page: &str) -> Vec<Row<'_>> {
+    let mut gap = false;
+    let mut rows = Vec::new();
+    for text in page.lines().map(str::trim) {
+        if text.is_empty() {
+            gap = true;
+        } else {
+            rows.push(Row { text, gap });
+            gap = false;
+        }
+    }
+    rows
+}
+
+/// Removes repeated running headers/footers and ascending page numbers from the
+/// top or bottom edges of extracted PDF pages. The empty rows within a page stay,
+/// because they keep headings and paragraphs apart. A sentence that goes on over
+/// a page break stays one line.
+fn strip_page_furniture(pages: &[String]) -> String {
+    let mut rows: Vec<Vec<Row>> = pages.iter().map(|p| page_rows(p)).collect();
+
+    // Check up to two consecutive rows at each edge (e.g. a running header and
+    // a page number stacked together, even when the header is kept on a 2-page PDF).
+    for _ in 0..2 {
+        let mut drop_top = vec![false; rows.len()];
+        let mut drop_bot = vec![false; rows.len()];
+
+        if rows.len() >= 3 {
+            mark_repeated(&rows, true, &mut drop_top);
+            mark_repeated(&rows, false, &mut drop_bot);
+        }
+        mark_page_numbers(&rows, true, 0, &mut drop_top);
+        mark_page_numbers(&rows, false, 0, &mut drop_bot);
+
+        let mut removed = false;
+        for (i, page) in rows.iter_mut().enumerate() {
+            if drop_top[i] && !page.is_empty() {
+                page.remove(0);
+                removed = true;
+            }
+            if drop_bot[i] && !page.is_empty() {
+                page.pop();
+                removed = true;
+            }
+        }
+        if !removed {
+            break;
+        }
+    }
+
+    // Some PDF writers emit the header and page number together before the body;
+    // when a 2-page PDF keeps its header at row 0, still drop an ascending page
+    // number right behind it at row 1 (or right before a kept footer at len - 2).
+    for top in [true, false] {
+        let mut drop_inner = vec![false; rows.len()];
+        mark_page_numbers(&rows, top, 1, &mut drop_inner);
+        for (i, page) in rows.iter_mut().enumerate() {
+            if drop_inner[i] && page.len() >= 3 {
+                let idx = if top { 1 } else { page.len() - 2 };
+                let gap = page.remove(idx).gap;
+                page[idx].gap |= gap;
+            }
+        }
+    }
+
+    let mut text = String::new();
+    for page in rows {
+        for (i, row) in page.iter().enumerate() {
+            let apart = if i == 0 {
+                !goes_on(&text, row.text)
+            } else {
+                row.gap
+            };
+            if !text.is_empty() {
+                text.push_str(if apart { "\n\n" } else { "\n" });
+            }
+            text.push_str(row.text);
+        }
+    }
+    text
+}
+
+/// Whether the first row of a page goes on with the sentence of the page before.
+fn goes_on(before: &str, row: &str) -> bool {
+    !before.ends_with(['.', '!', '?', ':'])
+        && row.starts_with(|c: char| c.is_lowercase() || c == '(' || c == '[')
+}
+
+fn mark_repeated(rows: &[Vec<Row>], top: bool, drop: &mut [bool]) {
+    let keys: Vec<Option<String>> = rows
+        .iter()
+        .map(|p| {
+            let edge = if top { p.first() } else { p.last() }?;
+            header_key(edge.text)
+        })
+        .collect();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for key in keys.iter().flatten() {
+        *counts.entry(key.as_str()).or_insert(0) += 1;
+    }
+    for (i, key) in keys.iter().enumerate() {
+        if let Some(k) = key
+            && counts.get(k.as_str()).copied().unwrap_or(0) >= 3
+        {
+            drop[i] = true;
+        }
+    }
+}
+
+fn mark_page_numbers(rows: &[Vec<Row>], top: bool, offset: usize, drop: &mut [bool]) {
+    let nums: Vec<Option<(u32, PageNumKind)>> = rows
+        .iter()
+        .map(|p| {
+            if offset > 0 && p.len() < 3 {
+                return None;
+            }
+            let edge = if top {
+                p.get(offset)
+            } else {
+                p.len().checked_sub(1 + offset).and_then(|i| p.get(i))
+            }?;
+            if is_protected(edge.text) {
+                return None;
+            }
+            parse_page_number(edge.text)
+        })
+        .collect();
+    for i in 0..nums.len() {
+        let Some((n, kind)) = nums[i] else {
+            continue;
+        };
+        let prev_ok = i > 0 && n > 1 && nums[i - 1].is_some_and(|(p, pk)| pk == kind && p == n - 1);
+        let next_ok =
+            i + 1 < nums.len() && nums[i + 1].is_some_and(|(nx, nk)| nk == kind && nx == n + 1);
+        if prev_ok || next_ok {
+            drop[i] = true;
+        }
+    }
+}
+
+fn header_key(row: &str) -> Option<String> {
+    if is_protected(row) || row.chars().count() > 120 {
+        return None;
+    }
+    let mut out = String::with_capacity(row.len());
+    let mut in_space = false;
+    let mut in_digits = false;
+    for c in row.chars() {
+        if c.is_whitespace() {
+            in_digits = false;
+            if !out.is_empty() && !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else if c.is_ascii_digit() {
+            in_space = false;
+            if !in_digits {
+                out.push('#');
+                in_digits = true;
+            }
+        } else {
+            in_space = false;
+            in_digits = false;
+            match c {
+                '–' | '—' | '\u{2010}' | '\u{2011}' => out.push('-'),
+                _ => out.extend(c.to_lowercase()),
+            }
+        }
+    }
+    let key = out.trim().to_string();
+    key.chars().any(char::is_alphabetic).then_some(key)
+}
+
+fn parse_page_number(row: &str) -> Option<(u32, PageNumKind)> {
+    static BARE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[-–—]\s*)?(\d{1,5})(?:\s*[-–—])?$").unwrap());
+    static PAGE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^page\s+(\d{1,5})$").unwrap());
+    static PAGE_OF_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^page\s+(\d{1,5})\s*(?:of|/)\s*(\d{1,5})$").unwrap());
+    static OF_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(\d{1,5})\s*(?:of|/)\s*(\d{1,5})$").unwrap());
+
+    let trimmed = row.trim();
+    if let Some(c) = PAGE_OF_RE.captures(trimmed) {
+        let n: u32 = c[1].parse().ok()?;
+        let m: u32 = c[2].parse().ok()?;
+        return (n >= 1 && n <= m).then_some((n, PageNumKind::PageOfTotal(m)));
+    }
+    if let Some(c) = OF_RE.captures(trimmed) {
+        let n: u32 = c[1].parse().ok()?;
+        let m: u32 = c[2].parse().ok()?;
+        return (n >= 1 && n <= m).then_some((n, PageNumKind::OfTotal(m)));
+    }
+    if let Some(c) = PAGE_RE.captures(trimmed) {
+        let n: u32 = c[1].parse().ok()?;
+        return (n >= 1).then_some((n, PageNumKind::PageWord));
+    }
+    if let Some(c) = BARE_RE.captures(trimmed) {
+        let n: u32 = c[1].parse().ok()?;
+        return (n >= 1).then_some((n, PageNumKind::Bare));
+    }
+    None
+}
+
+/// Rows that hold a citation, a DOI, or the start of a reference are never
+/// stripped as page furniture.
+fn is_protected(row: &str) -> bool {
+    static REF_START_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:[-•*]\s+)?(?:\[\d{1,4}\]|\(\d{1,4}\)|\d{1,4}[.)])(?:\s|$)").unwrap()
+    });
+    static SQ_CITE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[\s*\d{1,3}(?:\s*[,;–—-]\s*\d{1,3})*\s*\]").unwrap());
+    static PAREN_NUM_CITE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\(\s*\d{1,3}(?:\s*[,;–—-]\s*\d{1,3})*\s*\)").unwrap());
+    static AY_PAREN_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\([^()]*\p{L}[^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)").unwrap()
+    });
+    static AY_NARR_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b\p{Lu}[\p{L}'’-]+(?:\s+et\s+al\.)?\s+\((?:19|20)\d{2}[a-z]?\)").unwrap()
+    });
+    static SUP_CITE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?:\p{L}|[.,;:)”"’])[⁰¹²³⁴⁵⁶⁷⁸⁹]"#).unwrap());
+
+    !find_dois(row).is_empty()
+        || REF_START_RE.is_match(row)
+        || SQ_CITE_RE.is_match(row)
+        || PAREN_NUM_CITE_RE.is_match(row)
+        || AY_PAREN_RE.is_match(row)
+        || AY_NARR_RE.is_match(row)
+        || SUP_CITE_RE.is_match(row)
 }
 
 pub fn read_pdf_draft(bytes: &[u8]) -> Result<Draft, String> {
@@ -265,4 +524,25 @@ fn read_zip_entry(bytes: &[u8], target: &str) -> Result<Option<Vec<u8>>, String>
         pos = next_pos;
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_page_furniture;
+
+    #[test]
+    fn the_empty_rows_within_a_page_stay() {
+        let pages = [
+            "A Study\n\n2 Methods\n\nWe asked 40 students\nin two groups.\n\n1",
+            "A Study\n\n3 Results\n\nScores went up in\n\n2",
+            "A Study\n\nboth groups [1].\n\n4 Limits\n\nIt was small.\n\n3",
+        ]
+        .map(String::from);
+        assert_eq!(
+            strip_page_furniture(&pages),
+            "2 Methods\n\nWe asked 40 students\nin two groups.\n\n\
+             3 Results\n\nScores went up in\nboth groups [1].\n\n\
+             4 Limits\n\nIt was small."
+        );
+    }
 }

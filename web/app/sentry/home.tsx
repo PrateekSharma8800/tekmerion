@@ -1,11 +1,10 @@
 "use client";
 
-import { useRef } from "react";
 import type { Crossed } from "@/lib/crossed";
 import { judge, sourcesOf } from "@/lib/judge";
 import type { Report } from "@/lib/types";
-import { lineNumber, linesUsing, sourceById, STATE_ICON, STATE_LABEL } from "./model";
-import { Icon, SlideAction } from "./ui";
+import { lineNumber, sourceById, STATE_ICON, STATE_LABEL } from "./model";
+import { Icon } from "./ui";
 
 export function Paper({ report, sourceId, crossed }: { report: Report; sourceId: string; crossed: boolean }) {
   const source = sourceById(report, sourceId);
@@ -53,69 +52,5 @@ export function LineCards({ report, crossed, onLine, current }: {
         );
       })}
     </div>
-  );
-}
-
-export default function Home({ report, crossed, source, onSource, onToggle, onLine, onLive }: {
-  report: Report;
-  crossed: Crossed;
-  source: string;
-  onSource: (id: string) => void;
-  onToggle: (id: string) => void;
-  onLine: (id: string) => void;
-  onLive: (id: string) => void;
-}) {
-  const at = report.sources.findIndex((s) => s.id === source);
-  const swipe = useRef<number | null>(null);
-  const go = (i: number) => onSource(report.sources[Math.min(Math.max(i, 0), report.sources.length - 1)].id);
-
-  return (
-    <>
-      <div className="chips" role="group" aria-label="Sources">
-        {report.sources.map((s) => (
-          <button key={s.id} type="button" className="chip" aria-pressed={s.id === source} data-off={crossed.has(s.id)} onClick={() => onSource(s.id)}>
-            {s.short}
-          </button>
-        ))}
-      </div>
-
-      <div
-        className="carousel"
-        onPointerDown={(e) => (swipe.current = e.clientX)}
-        onPointerUp={(e) => {
-          const moved = swipe.current === null ? 0 : e.clientX - swipe.current;
-          swipe.current = null;
-          if (Math.abs(moved) > 40) go(at + (moved < 0 ? 1 : -1));
-        }}
-      >
-        <div className="track" style={{ transform: `translateX(calc(${-at} * (86% + 10px)))` }}>
-          {report.sources.map((s) => {
-            const off = crossed.has(s.id);
-            return (
-              <article key={s.id} className="view" data-current={s.id === source} inert={s.id !== source}>
-                <Paper report={report} sourceId={s.id} crossed={off} />
-                <span className="live" data-tone={off || s.retracted ? "bad" : "ok"}>
-                  <i />{off ? "Off" : s.retracted ? "Retracted" : "Counted"}
-                </span>
-                <div className="view-actions">
-                  <a className="round" href={s.url} target="_blank" rel="noreferrer" aria-label={`Open ${s.name}`}><Icon name="link" /></a>
-                  <button type="button" className="round" aria-label={`Full screen view of ${s.name}`} onClick={() => onLive(s.id)}><Icon name="expand" /></button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </div>
-
-      <SlideAction
-        key={`${source}-${crossed.has(source)}`}
-        tone={crossed.has(source) ? "green" : "red"}
-        label={crossed.has(source) ? "Bring source back" : "Cross out source"}
-        onDone={() => onToggle(source)}
-      />
-
-      <LineCards report={report} crossed={crossed} onLine={onLine} />
-      <p className="note">{linesUsing(report, source).length} line(s) quote {sourceById(report, source).short}. Sample report, written by hand.</p>
-    </>
   );
 }

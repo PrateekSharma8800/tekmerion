@@ -110,17 +110,68 @@ fn only_a_week_is_kept_and_other_files_are_left_alone() {
     let folder = Folder::new("week");
     let backups = folder.0.join("backups");
     std::fs::create_dir(&backups).unwrap();
-    for day in 1..=9 {
-        std::fs::write(backups.join(format!("tekmerion-2020-01-0{day}.db")), "").unwrap();
+    let clock = rusqlite::Connection::open_in_memory().unwrap();
+    let name = |offset: i32| {
+        clock
+            .query_row(
+                "SELECT 'tekmerion-' || date('now', ?1) || '.db'",
+                [format!("{offset} days")],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let mut expected: Vec<_> = (-6..=0).map(name).collect();
+    expected.extend([
+        name(1),
+        "notes.txt".into(),
+        "tekmerion-keep-me.db".into(),
+        "tekmerion-2026-99-99.db".into(),
+        "tekmerion-2020-02-30.db".into(),
+    ]);
+    let today = name(0);
+    for other in &expected {
+        if *other != today {
+            std::fs::write(backups.join(other), "").unwrap();
+        }
     }
-    for other in ["notes.txt", "tekmerion-keep-me.db", "unfinished"] {
-        std::fs::write(backups.join(other), "").unwrap();
-    }
+
+    std::fs::write(backups.join(name(-7)), "").unwrap();
+    std::fs::write(backups.join("unfinished"), "").unwrap();
     let store = Store::open(folder.0.join("live.db")).unwrap();
     store.back_up(&backups).unwrap().unwrap();
-    let names = folder.names("backups");
-    assert_eq!(names[0], "notes.txt");
-    assert_eq!(names[1], "tekmerion-2020-01-04.db");
-    assert_eq!(names.last().unwrap(), "tekmerion-keep-me.db");
-    assert_eq!(names.len(), 9);
+    expected.sort();
+    assert_eq!(folder.names("backups"), expected);
+
+    // After a gap, even a single expired copy must go on the hourly retry.
+    let old = backups.join("tekmerion-2020-01-01.db");
+    std::fs::copy(backups.join(name(0)), &old).unwrap();
+    assert_eq!(store.back_up(&backups).unwrap(), None);
+    assert_eq!(folder.names("backups"), expected);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_backup_does_not_stop_cleanup() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = Folder::new("locked");
+    let store = Store::in_memory().unwrap();
+    let today = store.back_up(&folder.0).unwrap().unwrap();
+    let locked = folder.0.join("tekmerion-2020-01-02.db");
+    std::fs::copy(&today, &locked).unwrap();
+    let handle = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .unwrap();
+    let others = ["tekmerion-2020-01-01.db", "tekmerion-2020-01-03.db"].map(|n| folder.0.join(n));
+    for file in &others {
+        std::fs::copy(&today, file).unwrap();
+    }
+    assert!(store.back_up(&folder.0).is_err());
+    assert!(others.iter().all(|f| !f.exists()));
+    drop(handle);
+    assert_eq!(store.back_up(&folder.0).unwrap(), None);
+    assert!(!locked.exists());
+    assert!(today.exists());
 }

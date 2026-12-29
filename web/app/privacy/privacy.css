@@ -1,0 +1,8 @@
+/* The privacy page: one readable column. Colours come from .sx in sentry.css. */
+.sx.privacy { padding: 24px 16px 56px; font-size: 16px; line-height: 1.55; }
+.privacy main { max-width: 640px; margin: 0 auto; }
+.sx.privacy h1 { margin: 12px 0; font-size: 36px; font-weight: 700; }
+.sx.privacy h2 { margin: 28px 0 8px; font-size: 20px; font-weight: 600; }
+.sx.privacy ul { display: grid; gap: 8px; padding-left: 20px; }
+.privacy a { display: inline-block; padding: 10px 0; color: var(--s-ink); }
+.sx .privacy-date { margin-top: 28px; color: var(--s-soft); font-size: 13px; }

@@ -8,8 +8,6 @@ use tekmerion_core::Problem;
 use crate::store::Store;
 use crate::{Error, Result};
 
-/// Also the most days for which a deleted report is still in a backup.
-const KEEP: usize = 7;
 const START: &str = "tekmerion-";
 const END: &str = ".db";
 
@@ -17,13 +15,49 @@ impl Store {
     /// Makes today's backup in `folder` and removes the ones past a week.
     /// Answers `None` if today already has one.
     pub fn back_up(&self, folder: &Path) -> Result<Option<PathBuf>> {
-        let day: String = self
-            .db()
-            .query_row("SELECT date('now')", [], |r| r.get(0))?;
+        let (day, cutoff): (String, String) =
+            self.db()
+                .query_row("SELECT date('now'), date('now', '-7 days')", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
         let file = folder.join(format!("{START}{day}{END}"));
-        if file.exists() {
-            return Ok(None);
+        let made = !file.is_file();
+        if made {
+            self.make_backup(folder, &file)?;
         }
+
+        // Today's copy is safely in place before we remove any older one.
+        let mut error = None;
+        for entry in std::fs::read_dir(folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let name = entry.file_name();
+            let Some(date) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix(START)?.strip_suffix(END))
+            else {
+                continue;
+            };
+            if date.len() != 10
+                || date > cutoff.as_str()
+                || !entry.file_type().map_err(failed)?.is_file()
+            {
+                continue;
+            }
+            // Round-trip through SQLite to reject impossible dates like February 30.
+            let valid: bool =
+                self.db()
+                    .query_row("SELECT date(?1, '+0 days') IS ?1", [date], |r| r.get(0))?;
+            if valid && let Err(e) = remove(&entry.path()) {
+                error.get_or_insert(e);
+            }
+        }
+        match error {
+            Some(e) => Err(e),
+            None => Ok(made.then_some(file)),
+        }
+    }
+
+    fn make_backup(&self, folder: &Path, file: &Path) -> Result<()> {
         std::fs::create_dir_all(folder).map_err(failed)?;
         // Under another name until it is whole and was read back.
         let unfinished = folder.join("unfinished");
@@ -34,19 +68,7 @@ impl Store {
             .ok_or_else(|| failed("the folder's name"))?;
         self.db().execute("VACUUM INTO ?1", [path])?;
         check(&unfinished)?;
-        std::fs::rename(&unfinished, &file).map_err(failed)?;
-
-        // The day is in the name, so sorting by name sorts by day.
-        let mut all: Vec<PathBuf> = std::fs::read_dir(folder)
-            .map_err(failed)?
-            .filter_map(|f| Some(f.ok()?.path()))
-            .filter(|f| is_backup(f))
-            .collect();
-        all.sort();
-        for old in all.iter().rev().skip(KEEP) {
-            remove(old)?;
-        }
-        Ok(Some(file))
+        std::fs::rename(&unfinished, file).map_err(failed)
     }
 }
 
@@ -103,14 +125,6 @@ fn check(file: &Path) -> Result<()> {
         return Err(not_ours().into());
     }
     Ok(())
-}
-
-fn is_backup(file: &Path) -> bool {
-    let day = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_prefix(START)?.strip_suffix(END));
-    day.is_some_and(|d| d.len() == 10 && d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
 }
 
 /// It holds everyone's drafts. Makes the empty file first, so there is no

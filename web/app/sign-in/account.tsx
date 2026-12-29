@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getSession, googleWhy, NO_SERVER, signIn, signOut, signUp, type Session } from "../../lib/account";
 import { ThemeButton } from "../sentry/ui";
 
@@ -16,12 +16,14 @@ const GoogleMark = () => (
 );
 
 // The screen only. What it does is in lib/account.ts.
-export default function Account() {
+// With `home`, this stands in front of the home page: it shows once someone is signed in.
+export default function Account({ home }: { home?: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useState(home !== undefined);
   const [sending, setSending] = useState(false);
   const [why, setWhy] = useState("");
   const [shown, setShown] = useState(false);
+  const [skipped, setSkipped] = useState(false);
 
   const look = () => getSession().then(setSession);
   useEffect(() => {
@@ -48,6 +50,9 @@ export default function Account() {
     setMaking(false);
     setSession({ state: "out" });
   }
+
+  // Without the server nobody can sign in, so the demo stays open.
+  if (home !== undefined && (skipped || session?.state === "in" || session?.state === "unavailable")) return home;
 
   return (
     <div className="sx account">
@@ -102,6 +107,8 @@ export default function Account() {
           </>
         )}
       </main>
+      {home !== undefined && <button type="button" className="account-skip" onClick={() => setSkipped(true)}>Skip, see the demo</button>}
+      <Link href="/privacy" className="account-privacy">Privacy</Link>
     </div>
   );
 }

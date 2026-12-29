@@ -335,3 +335,275 @@ fn a_doi_that_wraps_after_its_slash_is_whole() {
     assert_eq!(draft.refs.len(), 2);
     assert_eq!(draft.refs[0].dois, vec!["10.1073/pnas.2422633122"]);
 }
+
+/// Builds a multi-page PDF where each slice is the text rows on one page.
+fn build_multipage_pdf(pages: &[&[&str]]) -> Vec<u8> {
+    let escape = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+    };
+    // Object 1: Catalog, Object 2: Pages, Object 3: Font
+    // Each page gets 2 objects: Page dict and Contents stream.
+    let mut kids = Vec::new();
+    let mut objects = vec![
+        String::new(),
+        String::new(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for rows in pages {
+        let page_obj = objects.len() + 1;
+        let content_obj = page_obj + 1;
+        kids.push(format!("{page_obj} 0 R"));
+        let mut stream = String::from("BT /F1 12 Tf ");
+        for (i, line) in rows.iter().enumerate() {
+            let y = 750 - (i * 22);
+            stream += &format!("1 0 0 1 50 {y} Tm ({}) Tj ", escape(line));
+        }
+        stream += "ET";
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] \
+             /Contents {content_obj} 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    objects[0] = "<< /Type /Catalog /Pages 2 0 R >>".to_string();
+    objects[1] = format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    );
+
+    let mut out = String::from("%PDF-1.4\n");
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (n, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", out.len());
+        out += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
+    }
+    let start = out.len();
+    out += &table;
+    out += &format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF",
+        objects.len() + 1
+    );
+    out.into_bytes()
+}
+
+#[test]
+fn pdf_removes_repeated_headers_and_footers_on_three_or_more_pages() {
+    let pdf = build_multipage_pdf(&[
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "First claim is true [1].",
+            "Confidential Review Copy 1",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "Second claim holds [2].",
+            "Confidential Review Copy 2",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "References",
+            "[1] Sharma (2024). Alpha.",
+            "[2] Rao (2023). Beta.",
+            "Confidential Review Copy 3",
+        ],
+    ]);
+    let draft = read_pdf_draft(&pdf).unwrap();
+    let texts: Vec<&str> = draft.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["First claim is true [1].", "Second claim holds [2]."]
+    );
+    assert_eq!(draft.lines[0].cites, vec![1]);
+    assert_eq!(draft.lines[1].cites, vec![2]);
+}
+
+#[test]
+fn pdf_keeps_header_and_footer_on_one_or_two_pages() {
+    let one = build_multipage_pdf(&[&[
+        "Draft Manuscript - Tekmerion Test",
+        "Page 1",
+        "Only claim [1].",
+        "References",
+        "[1] Sharma (2024). Alpha.",
+    ]]);
+    let d1 = read_pdf_draft(&one).unwrap();
+    assert!(d1.lines.iter().any(|l| l.text.contains("Draft Manuscript")));
+    assert!(d1.lines.iter().any(|l| l.text.contains("Page 1")));
+
+    let two = build_multipage_pdf(&[
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "First claim [1].",
+            "Footer note",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "References",
+            "[1] Sharma (2024). Alpha.",
+            "Footer note",
+        ],
+    ]);
+    let d2 = read_pdf_draft(&two).unwrap();
+    assert!(d2.lines.iter().any(|l| l.text.contains("Draft Manuscript")));
+    assert!(d2.lines.iter().any(|l| l.text.contains("Footer note")));
+}
+
+#[test]
+fn pdf_removes_ascending_page_numbers_in_all_three_forms() {
+    let cases: [&[&[&str]]; 3] = [
+        &[
+            &["Page 1", "First claim [1]."],
+            &["Page 2", "Second claim [1]."],
+            &["Page 3", "References", "[1] Sharma (2024). Alpha."],
+        ],
+        &[
+            &["First claim [1].", "1"],
+            &["Second claim [1].", "2"],
+            &["References", "[1] Sharma (2024). Alpha.", "3"],
+        ],
+        &[
+            &["First claim [1].", "3 of 20"],
+            &["Second claim [1].", "4 of 20"],
+            &["References", "[1] Sharma (2024). Alpha.", "5 of 20"],
+        ],
+    ];
+    for (i, pages) in cases.iter().enumerate() {
+        let draft = read_pdf_draft(&build_multipage_pdf(pages)).unwrap();
+        let texts: Vec<&str> = draft.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["First claim [1].", "Second claim [1]."],
+            "case {i} failed"
+        );
+    }
+}
+
+#[test]
+fn pdf_keeps_non_ascending_or_table_numbers_at_bottom() {
+    let pdf = build_multipage_pdf(&[
+        &["First claim [1].", "42"],
+        &["Second claim [1].", "19"],
+        &["References", "[1] Sharma (2024). Alpha.", "87"],
+    ]);
+    let text = search::read_pdf_text(&pdf).unwrap();
+    assert!(text.contains("42"));
+    assert!(text.contains("19"));
+    assert!(text.contains("87"));
+
+    let mismatched = build_multipage_pdf(&[
+        &["First claim [1].", "3 of 20"],
+        &["Second claim [1].", "4 of 19"],
+    ]);
+    let text2 = search::read_pdf_text(&mismatched).unwrap();
+    assert!(text2.contains("3 of 20"));
+    assert!(text2.contains("4 of 19"));
+}
+
+#[test]
+fn pdf_joins_sentence_split_across_pages_with_header_and_page_number() {
+    let pdf = build_multipage_pdf(&[
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "AI tutors help students learn",
+            "Page 1",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "better than static videos in physics [1].",
+            "Page 2",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "References",
+            "[1] Kestin (2025). Alpha.",
+            "Page 3",
+        ],
+    ]);
+    let draft = read_pdf_draft(&pdf).unwrap();
+    assert_eq!(draft.lines.len(), 1);
+    assert_eq!(
+        draft.lines[0].text,
+        "AI tutors help students learn better than static videos in physics [1]."
+    );
+    assert_eq!(draft.lines[0].cites, vec![1]);
+}
+
+#[test]
+fn pdf_keeps_references_near_page_numbers_across_pages() {
+    let pdf = build_multipage_pdf(&[
+        &[
+            "Early work found gains [1, 12].",
+            "References",
+            "[1] Sharma (2024). Alpha.",
+            "Page 1",
+        ],
+        &["[12] Rao (2023). Beta.", "Page 2"],
+        &["12. Iyer (2022). Gamma.", "Page 3"],
+    ]);
+    let text = search::read_pdf_text(&pdf).unwrap();
+    assert!(text.contains("[12] Rao (2023). Beta."));
+    assert!(text.contains("12. Iyer (2022). Gamma."));
+    assert!(!text.contains("Page 1"));
+    assert!(!text.contains("Page 2"));
+    assert!(!text.contains("Page 3"));
+}
+
+#[test]
+fn pdf_never_removes_protected_rows_even_when_repeated() {
+    let pdf = build_multipage_pdf(&[
+        &["Key claim [1].", "See 10.1000/abc"],
+        &["Another claim [1].", "See 10.1000/abc"],
+        &["[12] Repeated ref note.", "See 10.1000/abc"],
+    ]);
+    let text = search::read_pdf_text(&pdf).unwrap();
+    assert!(text.contains("See 10.1000/abc"));
+    assert!(text.contains("[12] Repeated ref note."));
+    assert!(text.contains("Key claim [1]."));
+}
+
+#[test]
+fn pdf_removes_stacked_header_and_page_number_on_same_edge() {
+    let pdf = build_multipage_pdf(&[
+        &["Draft Title", "Page 1", "First claim [1]."],
+        &["Draft Title", "Page 2", "Second claim [1]."],
+        &[
+            "Draft Title",
+            "Page 3",
+            "References",
+            "[1] Sharma (2024). Alpha.",
+        ],
+    ]);
+    let draft = read_pdf_draft(&pdf).unwrap();
+    let texts: Vec<&str> = draft.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, vec!["First claim [1].", "Second claim [1]."]);
+}
+
+#[test]
+fn pdf_removes_ascending_page_numbers_behind_kept_header_on_two_pages() {
+    // Matches PDFs where header and footer are emitted before body text on a
+    // two-page document: the header stays (only 2 pages), but "Page 1"/"Page 2"
+    // still go up by one and are removed.
+    let pdf = build_multipage_pdf(&[
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "Page 1",
+            "First claim [1].",
+        ],
+        &[
+            "Draft Manuscript - Tekmerion Test",
+            "Page 2",
+            "References",
+            "[1] Sharma (2024). Alpha.",
+        ],
+    ]);
+    let text = search::read_pdf_text(&pdf).unwrap();
+    assert!(text.contains("Draft Manuscript - Tekmerion Test"));
+    assert!(!text.contains("Page 1"));
+    assert!(!text.contains("Page 2"));
+}

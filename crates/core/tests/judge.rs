@@ -320,3 +320,30 @@ fn a_line_left_with_an_unchecked_source_needs_a_check() {
     line(&mut r, &["c1", "c2"], &[]);
     assert_eq!(leaning(&r), [weight("s1", 0, 1), weight("s2", 0, 0)]);
 }
+
+#[test]
+fn a_line_with_a_retracted_paper_needs_attention_even_if_another_backs_it() {
+    let mut r = report(Kind::Draft, 3);
+    line(&mut r, &["c1", "c2"], &[]);
+    line(&mut r, &["c2"], &[]);
+    line(&mut r, &[], &[]);
+    line(&mut r, &["c1"], &[]);
+    r.drop_line("l4", true).unwrap();
+    // Only the line that cites nothing. The dropped one never counts.
+    assert_eq!(r.need_attention(), 1);
+    for (notice, lines) in [
+        (Notice::Retracted, 2),
+        (Notice::Concern, 2),
+        (Notice::Corrected, 1),
+        (Notice::NotChecked, 1),
+    ] {
+        r.set_notice("s1", notice, None).unwrap();
+        assert_eq!(r.need_attention(), lines, "{notice:?}");
+    }
+    // Crossed out, it was looked at, and the line stands on the other paper.
+    r.set_notice("s1", Notice::Retracted, None).unwrap();
+    cross(&mut r, &["s1"]);
+    assert_eq!(r.need_attention(), 1);
+    cross(&mut r, &["s2"]);
+    assert_eq!(r.need_attention(), 3);
+}

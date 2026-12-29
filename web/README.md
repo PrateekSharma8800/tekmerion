@@ -6,8 +6,13 @@ The report screen (issue #13) and the live agent view (issue #15). Next.js, Type
   The Report tab is the whole report to read from top to bottom, with each line's quotes and the sources.
 - `/agents`: the same app, opened on the agents.
 - `/mobile`: the mobile layout in three phone frames, to show it on a computer.
-- `/check`: paste a draft, add a Word or PDF file, or ask a question. Then see first the lines that need attention.
+- `/check`: paste a draft, add a Word or PDF file, or ask a question. Then see first the lines that need attention, or
+  the whole report with its quotes. Sources can be crossed out, and the user can change what a line rests on.
+  Unsettled lines show both sides, and the report can be downloaded once the user approves it.
   It needs the backend and a sign-in.
+- `/tower#report=<id>`: a saved report as a tower. Pulling a paper out crosses it out in the record. Without an id,
+  the tower is built in the browser.
+- `/check#steps=<id>`: what each agent did, played from the report's log. A saved run file opens the same way.
 - `/sign-in`: make an account, sign in and sign out. It needs the backend: run `cargo run -p app`, and start
   the website with `TEKMERION_BACKEND=http://127.0.0.1:4000`.
 

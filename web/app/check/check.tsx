@@ -4,18 +4,22 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
 import { approve, ask, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
+import type { Run as Snapshot } from "../../lib/run";
+import { addRun, fromRuns, openSavedRun } from "../../lib/watch";
+import { AccountButton } from "../sentry/account-button";
 import { ThemeButton } from "../sentry/ui";
+import Watch, { Steps } from "./watch";
 import Mine from "./mine";
 import Result from "./result";
 
 // Two ways in, a draft or a question. Both end at the same report. The address keeps what is open
 // after the #, so a reload doesn't lose it.
-type Open = { report: string } | { run: string } | { newer: string } | null;
+type Open = { report: string } | { run: string } | { newer: string } | { steps: string } | null;
 
 const fromHash = (): Open => {
   const [key, id] = location.hash.slice(1).split("=");
   if (!id) return null;
-  return key === "report" ? { report: id } : key === "run" ? { run: id } : key === "new" ? { newer: id } : null;
+  return key === "report" ? { report: id } : key === "run" ? { run: id } : key === "new" ? { newer: id } : key === "steps" ? { steps: id } : null;
 };
 
 export default function Check() {
@@ -35,7 +39,7 @@ export default function Check() {
     <div className="sx check">
       <header>
         <h1><Link href="/">Tekmerion</Link></h1>
-        <ThemeButton />
+        <div className="check-actions-top"><ThemeButton /><AccountButton /></div>
       </header>
       <main>
         {!session && <p role="status">Checking…</p>}
@@ -50,6 +54,7 @@ export default function Check() {
             {open && "newer" in open && <Start key={open.newer} go={go} replaces={open.newer} />}
             {open && "report" in open && <Result key={open.report} id={open.report} />}
             {open && "run" in open && <Run key={open.run} id={open.run} go={go} />}
+            {open && "steps" in open && <Watch key={open.steps} id={open.steps} />}
           </>
         )}
       </main>
@@ -102,6 +107,20 @@ function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string
         {why && <p className="check-why" role="alert">{why}</p>}
         <button type="submit" className="check-go" disabled={sending}>{sending ? "One moment…" : asking ? "Make a plan" : "Check it"}</button>
       </form>
+      {!replaces && (
+        <label className="check-card">
+          Or watch a saved run: choose its file
+          <input type="file" accept=".json,application/json" onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setWhy("");
+            const got = await openSavedRun(await file.text());
+            if (got.ok) go(`steps=${got.data.id}`);
+            else setWhy("That file couldn’t be opened. Choose a saved run file.");
+            e.target.value = "";
+          }} />
+        </label>
+      )}
     </>
   );
 }
@@ -111,6 +130,7 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
   const [job, setJob] = useState<Job | null>(null);
   const [why, setWhy] = useState("");
   const [round, setRound] = useState(0);
+  const [seen, setSeen] = useState<Snapshot[]>([]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -118,9 +138,15 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
     async function look() {
       const got = await getRun(id);
       if (gone) return;
-      if (!got.ok) return setWhy(got.why);
+      if (!got.ok) {
+        setWhy(got.why);
+        timer = setTimeout(look, 5000);
+        return;
+      }
       setWhy("");
       setJob(got.data);
+      const run = got.data.run as Snapshot | null | undefined;
+      if (run) setSeen((before) => addRun(before, run));
       if (got.data.state === "done" && got.data.report) go(`report=${got.data.report}`);
       else if (got.data.state === "queued" || got.data.state === "working") timer = setTimeout(look, 3000);
     }
@@ -138,6 +164,8 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
   const stopped = job && !plan && ["needs_user", "paused", "failed"].includes(job.state);
 
   return (
+    <>
+    <Steps steps={fromRuns(seen)} live working={job?.state === "queued" || job?.state === "working"} />
     <div className="check-card">
       {why && <p className="check-why" role="alert">{why}</p>}
       {(!job || job.state === "queued" || job.state === "working") && !why && <p role="status">The agents are working. This can take a few minutes.</p>}
@@ -158,5 +186,6 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
         </>
       )}
     </div>
+    </>
   );
 }

@@ -17,7 +17,7 @@ use tekmerion_core::{
 use crate::accounts::User;
 
 /// Run in order, each one once. To change the tables, add a step at the end.
-const STEPS: [&str; 12] = [
+const STEPS: [&str; 13] = [
     include_str!("schema.sql"),
     "ALTER TABLE lines ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE reports ADD COLUMN saved_run TEXT;",
@@ -35,6 +35,7 @@ const STEPS: [&str; 12] = [
     // own, `password` is empty.
     "ALTER TABLE users ADD COLUMN google TEXT;
      CREATE UNIQUE INDEX users_by_google ON users (google);",
+    "ALTER TABLE reports ADD COLUMN deleted_job_tokens INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug)]
@@ -130,6 +131,8 @@ impl Who<'_> {
 /// What was found in a paper for one citation of a draft.
 #[derive(Debug)]
 pub struct Checked {
+    pub source: String,
+    pub doi: Option<String>,
     pub claim: String,
     /// The paper's own words, or nothing.
     pub quote: String,
@@ -153,6 +156,8 @@ pub struct Overview {
     #[serde(flatten)]
     pub summary: Summary,
     pub lines: Counts,
+    /// How many lines to look at first. See [`Report::need_attention`].
+    pub attention: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -384,14 +389,31 @@ impl Store {
 
     /// Saves the words that were found for a draft's citations, and whether they
     /// back the line. One that got its words in the meantime is left alone.
-    pub fn save_check(&self, report: &str, found: &[Checked]) -> Result<()> {
+    pub fn save_check(
+        &self,
+        report: &str,
+        found: &[Checked],
+        mut note: Option<&str>,
+    ) -> Result<bool> {
         self.write(|tx| {
             let mut loaded = load(tx, report)?;
+            let mut saved = false;
             for one in found {
-                let claim = loaded.claims.iter().find(|c| c.id == one.claim);
-                if claim.is_none_or(|c| !c.quote.trim().is_empty()) {
+                if !loaded
+                    .sources
+                    .iter()
+                    .any(|s| s.id == one.source && s.doi == one.doi)
+                {
                     continue;
                 }
+                let claim = loaded.claims.iter().find(|c| c.id == one.claim);
+                if claim.is_none_or(|c| c.source_id != one.source || !c.quote.trim().is_empty()) {
+                    continue;
+                }
+                if let Some(what) = note.take() {
+                    log(tx, report, Who::User, "step", report, &what)?;
+                }
+                saved = true;
                 if !one.quote.trim().is_empty() {
                     let claim = loaded.set_quote(&one.claim, &one.quote)?;
                     claim.save(tx, report)?;
@@ -410,7 +432,7 @@ impl Store {
                     log(tx, report, who, "claim_checked", &claim.id, &claim)?;
                 }
             }
-            Ok(())
+            Ok(saved)
         })
     }
 
@@ -458,7 +480,12 @@ impl Store {
                 report => report?,
             };
             let lines = report.counts();
-            all.push(Overview { summary, lines });
+            let attention = report.need_attention();
+            all.push(Overview {
+                summary,
+                lines,
+                attention,
+            });
         }
         Ok(all)
     }
@@ -639,6 +666,33 @@ impl Store {
         who: Who,
     ) -> Result<Source> {
         self.change(report, who, "doi_set", |r, _| r.set_doi(source, doi))
+    }
+
+    /// The first lookup of a reference, before any daily news about it.
+    pub fn save_lookup(
+        &self,
+        report: &str,
+        source: &str,
+        doi: &str,
+        notice: Notice,
+    ) -> Result<Source> {
+        self.write(|tx| {
+            let mut loaded = load(tx, report)?;
+            let current = loaded
+                .sources
+                .iter()
+                .find(|s| s.id == source)
+                .ok_or_else(|| Problem::NotFound(format!("source {source}")))?;
+            if current.doi.as_deref() != Some(doi) {
+                return Ok(current.clone());
+            }
+            let item = loaded.set_notice(source, notice, None)?;
+            let who = Who::Agent("Retraction check");
+            item.save(tx, report)?;
+            log(tx, report, who, "source_checked", source, &item)?;
+            fits(tx, report, who, MAX_SPACE + MORE_SPACE)?;
+            Ok(item)
+        })
     }
 
     pub fn set_notice(
@@ -1327,4 +1381,33 @@ fn optional_json<T: DeserializeOwned>(row: &Row, at: usize) -> rusqlite::Result<
 
 fn broken(at: usize, e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(at, rusqlite::types::Type::Text, Box::new(e))
+}
+
+#[test]
+fn version_12_keeps_existing_reports_and_spending() {
+    let db = Connection::open_in_memory().unwrap();
+    for step in &STEPS[..12] {
+        db.execute_batch(step).unwrap();
+    }
+    db.execute_batch(
+        "PRAGMA user_version = 12;
+         INSERT INTO users (id, email, password, created_at) VALUES ('u', 'me@example.com', '', 'then');
+         INSERT INTO reports (id, kind, title, created_at, owner) VALUES ('r', 'draft', 'Old', 'then', 'u');
+         INSERT INTO jobs (id, owner, kind, state, title, report_id, tokens, created_at)
+            VALUES ('j', 'u', 'check', 'done', 'Old', 'r', 123, 'then');
+         INSERT INTO spending VALUES (date('now'), 456);"
+    ).unwrap();
+    let store = Store::setup(db).unwrap();
+    assert_eq!(store.get("r").unwrap().title, "Old");
+    assert_eq!(store.job("j").unwrap().tokens, 123);
+    assert_eq!(store.spent("j").unwrap(), (123, 456));
+    let owner = User {
+        id: "u".into(),
+        email: "me@example.com".into(),
+    };
+    store.delete_job(&owner, "j").unwrap();
+    let next = store
+        .start_job(&owner, crate::JobKind::Check, "Old", Some("r"))
+        .unwrap();
+    assert_eq!(store.spent(&next.id).unwrap(), (123, 456));
 }
