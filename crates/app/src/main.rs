@@ -88,6 +88,7 @@ async fn main() -> Result<(), Failed> {
         program: std::env::current_exe()?,
     };
     let jobs = Jobs::new(store.clone(), runs, setup);
+    jobs.set_fallbacks(agents::fallbacks_from_env());
     println!("Backend: http://{address}, saving to {file}");
     // Only now, so a second copy of the program doesn't do the work twice.
     match jobs.recover()? {

@@ -4,6 +4,7 @@
 
 mod analyst;
 mod draft;
+mod fallback;
 mod limit;
 mod planner;
 mod publish;
@@ -26,6 +27,7 @@ pub use analyst::{Score, correct, link, score, sources_of};
 pub use draft::{
     DraftLine, Papers, Reference, check_draft, check_draft_without_links, same_papers,
 };
+pub use fallback::{Fallback, fallbacks_from_env};
 pub use limit::{Limiter, Limits};
 pub use planner::plan;
 pub use publish::{Proof, find_proof, publish, publish_for, suggest_repairs};
@@ -150,6 +152,7 @@ pub struct Models<T = Http> {
     lite: Limiter,
     flash: Limiter,
     groq: Limiter,
+    fallbacks: fallback::Pool,
 }
 
 impl<T: Transport> Models<T> {
@@ -160,20 +163,44 @@ impl<T: Transport> Models<T> {
             lite: Limiter::new(LITE_LIMITS),
             flash: Limiter::new(FLASH_LIMITS),
             groq: Limiter::new(GROQ_LIMITS),
+            fallbacks: fallback::Pool::default(),
         }
     }
 
-    /// Asks Gemini for text.
+    /// Configures OpenAI-compatible fallback providers (NVIDIA NIM, OpenRouter,
+    /// Ollama, or `ekido-inference`) used when Gemini or Groq fails or hits a limit.
+    pub fn set_fallbacks(&self, routes: Vec<Fallback>) {
+        self.fallbacks.set(routes);
+    }
+
+    /// Asks Gemini for text, falling back to configured OpenAI-compatible routes.
     pub async fn generate(
         &self,
         tier: Tier,
         system: Option<&str>,
         prompt: &str,
     ) -> Result<String, Error> {
-        self.gemini(tier, system, prompt, None).await
+        match self.gemini(tier, system, prompt, None).await {
+            Err(err @ (Error::MissingKey(_) | Error::LimitReached(_) | Error::Api(_)))
+                if !self.fallbacks.is_empty() =>
+            {
+                self.fallbacks
+                    .ask(
+                        &self.transport,
+                        system,
+                        prompt,
+                        None,
+                        CHECK_MAX_OUTPUT,
+                        false,
+                    )
+                    .await
+                    .ok_or(err)
+            }
+            other => other,
+        }
     }
 
-    /// Asks Gemini for JSON that follows `schema`.
+    /// Asks Gemini for JSON that follows `schema`, with fallback support.
     pub async fn generate_json(
         &self,
         tier: Tier,
@@ -181,7 +208,27 @@ impl<T: Transport> Models<T> {
         prompt: &str,
         schema: Value,
     ) -> Result<Value, Error> {
-        let text = self.gemini(tier, system, prompt, Some(schema)).await?;
+        let text = match self
+            .gemini(tier, system, prompt, Some(schema.clone()))
+            .await
+        {
+            Err(err @ (Error::MissingKey(_) | Error::LimitReached(_) | Error::Api(_)))
+                if !self.fallbacks.is_empty() =>
+            {
+                self.fallbacks
+                    .ask(
+                        &self.transport,
+                        system,
+                        prompt,
+                        Some(&schema),
+                        CHECK_MAX_OUTPUT,
+                        true,
+                    )
+                    .await
+                    .ok_or(err)?
+            }
+            other => other?,
+        };
         parse_json(&text)
     }
 
@@ -243,6 +290,21 @@ impl<T: Transport> Models<T> {
     }
 
     async fn groq_json(&self, prompt: &str, max_output: u64) -> Result<Value, Error> {
+        let text = match self.groq_raw(prompt, max_output).await {
+            Err(err @ (Error::MissingKey(_) | Error::LimitReached(_) | Error::Api(_)))
+                if !self.fallbacks.is_empty() =>
+            {
+                self.fallbacks
+                    .ask(&self.transport, None, prompt, None, max_output, true)
+                    .await
+                    .ok_or(err)?
+            }
+            other => other?,
+        };
+        parse_json(&text)
+    }
+
+    async fn groq_raw(&self, prompt: &str, max_output: u64) -> Result<String, Error> {
         let key = self
             .keys
             .groq
@@ -266,11 +328,11 @@ impl<T: Transport> Models<T> {
         if choice["finish_reason"] == "length" {
             return Err(Error::BadReply("Groq cut the answer off".into()));
         }
-        let text = choice["message"]["content"]
+        choice["message"]["content"]
             .as_str()
             .filter(|t| !t.is_empty())
-            .ok_or_else(|| Error::BadReply("Groq returned no text".into()))?;
-        parse_json(text)
+            .map(str::to_string)
+            .ok_or_else(|| Error::BadReply("Groq returned no text".into()))
     }
 
     /// Checks many items in as few requests as possible.
