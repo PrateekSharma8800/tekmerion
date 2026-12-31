@@ -1,5 +1,7 @@
 # Tekmerion web
 
+> **Prototype note:** Built for GENISYS '27 Round 1 (started 25 December 2026). This is a working hackathon prototype, not a finished production product.
+
 The report screen (issue #13) and the live agent view (issue #15). Next.js, TypeScript.
 
 - `/`: the report. Phone screens get the mobile layout, wider ones the web layout.

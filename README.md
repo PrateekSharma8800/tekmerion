@@ -11,6 +11,8 @@ Tekmerion (Greek for "proof") is for students with a report due and for people w
 
 Built by Team Outliers for GENISYS '27, problem statement 05 (AgentForge).
 
+> **Prototype status (GENISYS '27 Round 1):** This is a **working hackathon prototype** built over 6 days (started 25 December 2026) — **not** a final or production-complete product. The core claim record, cross-out rule, live `/tower` and `/check` flows, Crossref retraction checks, SHA-256 log proof chain, and multi-LLM failover run today. Still pending or unmeasured: the 20-draft human-marked evaluation set (`#30`), the 10-question benchmark against a chatbot (`#16`), the 10-student pilot (`#40`), SMTP emails, and private-draft AI checks (`TEKMERION_PRIVATE_AI` stays off by default; local/self-hosted `LOCAL_LLM_URL` is supported).
+
 ## What works today
 
 | Part | Status |
@@ -21,7 +23,7 @@ Built by Team Outliers for GENISYS '27, problem statement 05 (AgentForge).
 | Draft in the backend (`crates/app`) | Online. Accepts pasted text, Word (`.docx`) and PDF files, finds lines, citations and references, looks up each DOI in Crossref, and rechecks daily. Also supports confirming DOIs for references without one, checking reviews for included papers, adding your own PDF for an unopened paper, and comparing draft versions. AI checks against cited papers stay off until we have a paid AI plan that keeps drafts private (`TEKMERION_PRIVATE_AI=1`). |
 | Claim record (`crates/core`, `crates/server`) | Online. Saves reports, sources, claims and lines in SQLite with an append-only log, SHA-256 hash-chain proof (`GET /api/reports/{report}/proof`), accounts, Google sign-in, daily backups, and read-only supervisor share links (`/shared#<key>`). |
 | Tower (`web/`, at `/tower`) | Works. Opens with a sample tower ready (pull out Wang 2025 immediately, no sign-up). Paste text with numbered citations and it shows which paper most lines stand on, and what falls without it. Looks up each DOI in Crossref. `/tower#report=<id>` shows a saved report from the live backend. |
-| Website (`web/`) | Live at `tekmerion.vercel.app`. `/` opens the 30-second demo directly with no login wall. `/check` handles drafts, files, questions, saved reports, new versions, crossing out, adding a PDF, finding a DOI, supervisor share links, unsettled line decisions, and approval-gated `.txt` / `.md` / `.json` exports. `/agents` and `/mobile` showcase a hand-written sample. `/privacy` documents data handling. |
+| Website (`web/`) | Live at `tekmerion.vercel.app`. `/` opens the 30-second demo directly with no login wall. `/check` handles drafts, files, questions, saved reports, new versions, crossing out, adding a PDF, finding a DOI, supervisor share links, unsettled line decisions, an optional in-browser PII scrubber, and approval-gated `.txt` / `.md` / `.json` exports. `/new-password#<key>` handles password resets once SMTP is set up. `/agents` and `/mobile` showcase a hand-written sample. `/privacy` documents data handling. |
 
 To try it, open `prototype/index.html` in a browser. There is nothing to install.
 
@@ -39,7 +41,7 @@ The rule that decides what falls is in `crates/core/src/judge.rs`. The prototype
 
 Some rules hold at every stage. It never says "all good", and lists what it couldn't check. It suggests a new line, but never changes your draft by itself. Private drafts never go to a free AI tier. We use one until the pilot, so until then the AI checks run only on public text.
 
-## Planned design
+## Design (implemented in prototype)
 
 Six agents share one record of claims, and an orchestrator hands out the work.
 
@@ -52,7 +54,7 @@ Six agents share one record of claims, and an orchestrator hands out the work.
 | Analyst | Maps which line rests on which source |
 | Writer | Writes from saved claims only |
 
-## Planned stack
+## Stack (prototype)
 
 | Part | Built with |
 |---|---|
