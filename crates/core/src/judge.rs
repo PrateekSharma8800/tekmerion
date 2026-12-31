@@ -120,10 +120,8 @@ impl Report {
     /// was looked at already. Lines that only nobody checked are not in here.
     pub fn need_attention(&self) -> usize {
         let doubtful = |claim: &String| {
-            let source = self.claim(claim).and_then(|c| self.source(&c.source_id));
-            source.is_some_and(|s| {
-                !s.crossed_out && matches!(s.notice, Notice::Retracted | Notice::Concern)
-            })
+            self.claim(claim)
+                .is_some_and(|c| self.has_unseen_retraction(&c.source_id))
         };
         let first = |(line, now): &(&Line, Standing)| match now.state {
             State::Falls | State::CheckAgain | State::NoSource => true,
@@ -284,6 +282,33 @@ impl Report {
                 if self.bad(inside) {
                     return true;
                 }
+                if !seen.contains(&inside.as_str()) {
+                    seen.push(inside);
+                }
+            }
+            at += 1;
+        }
+        false
+    }
+
+    /// Whether this source, or a source it includes directly or transitively,
+    /// was retracted or is in doubt and has not been crossed out yet.
+    fn has_unseen_retraction(&self, id: &str) -> bool {
+        let mut seen = vec![id];
+        let mut at = 0;
+        while at < seen.len() {
+            let Some(source) = self.source(seen[at]) else {
+                at += 1;
+                continue;
+            };
+            if source.crossed_out {
+                at += 1;
+                continue;
+            }
+            if matches!(source.notice, Notice::Retracted | Notice::Concern) {
+                return true;
+            }
+            for inside in &source.includes {
                 if !seen.contains(&inside.as_str()) {
                     seen.push(inside);
                 }

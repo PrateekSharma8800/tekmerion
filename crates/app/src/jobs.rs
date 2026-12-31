@@ -475,6 +475,7 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         if let Some(task) = task {
             task.abort();
         }
+        self.added().remove(&id);
         blocking(store, move |s| s.delete_job(&user, &id)).await
     }
 
@@ -499,8 +500,16 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
             blocking(self.store.clone(), move |s| s.queue_job(&user, &id)).await?
         };
         if queued {
-            if let Some(run) = &run {
-                self.runs.save(run).map_err(saving)?;
+            if let Some(run) = &run
+                && let Err(e) = self.runs.save(run)
+            {
+                let id = id.clone();
+                let message = job.message.clone();
+                let _ = blocking(self.store.clone(), move |s| {
+                    s.set_job(&id, JobState::NeedsUser, message.as_deref())
+                })
+                .await;
+                return Err(saving(e));
             }
             self.start(&id);
         }
@@ -793,5 +802,58 @@ mod tests {
         // The newest search comes first, and its last line was the latest.
         let before = [search(&["l4", "l1"]), search(&["l1", "l2", "l3"])];
         assert_eq!(had_a_turn(&before), ["l1", "l4", "l3", "l2", "l1"]);
+    }
+
+    struct NoAi;
+    impl Transport for NoAi {
+        async fn post(
+            &self,
+            _: &str,
+            _: &[(&str, String)],
+            _: &Value,
+        ) -> Result<agents::Reply, String> {
+            Err("unused".into())
+        }
+    }
+
+    struct NoWeb;
+    impl Fetch for NoWeb {
+        async fn get(&self, _: &str) -> Result<search::Page, String> {
+            Err("unused".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_queued_pdf_job_drops_its_added_text() {
+        let store = Store::in_memory().unwrap();
+        let owner = store.sign_up("me@example.com", "a long password").unwrap();
+        let report = store
+            .create_for(&owner, Kind::Draft, "Draft", Who::User)
+            .unwrap();
+        let job = store
+            .start_job(&owner, JobKind::Pdf, "Draft", Some(&report.id))
+            .unwrap();
+        let runs = agents::Store::in_memory().unwrap();
+        let jobs = Jobs::new(
+            store,
+            runs,
+            Setup {
+                ai: NoAi,
+                web: NoWeb,
+                keys: agents::Keys::default(),
+                openalex_key: None,
+                writer: Tier::Lite,
+                limits: Limits::default(),
+                alerts: Arc::new(Alerts::new(None)),
+                private_ai: true,
+                program: PathBuf::new(),
+            },
+        );
+        jobs.added()
+            .insert(job.id.clone(), Added::new("s1".into(), "paper text"));
+        assert!(jobs.added().contains_key(&job.id));
+
+        jobs.delete(owner, job.id.clone()).await.unwrap();
+        assert!(!jobs.added().contains_key(&job.id));
     }
 }

@@ -772,3 +772,34 @@ fn deleting_a_run_keeps_its_cost_on_the_report_and_the_day() {
         .unwrap();
     assert_eq!(store.spent(&other.id).unwrap(), (0, 1_000_012));
 }
+
+#[test]
+fn password_and_google_sign_ups_share_one_hourly_limit() {
+    let store = Store::in_memory().unwrap();
+    for n in 0..30 {
+        store
+            .sign_up(&format!("pw{n}@example.com"), "a long password")
+            .unwrap();
+    }
+    for n in 0..30 {
+        store
+            .google_user(&format!("g-{n}"), &format!("g{n}@example.com"))
+            .unwrap()
+            .unwrap();
+    }
+    assert!(matches!(
+        store.sign_up("pw-extra@example.com", "a long password"),
+        Err(server::Error::TooManyAccounts)
+    ));
+    assert!(matches!(
+        store.google_user("g-extra", "g-extra@example.com"),
+        Err(server::Error::TooManyAccounts)
+    ));
+    // An existing Google user can still sign in when new sign-ups are paused.
+    assert!(
+        store
+            .google_user("g-0", "g0@example.com")
+            .unwrap()
+            .is_some()
+    );
+}

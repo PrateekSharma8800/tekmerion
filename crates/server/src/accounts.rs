@@ -57,11 +57,16 @@ impl Store {
         let email = tidy_email(email)?;
         let hash = new_hash(password)?;
         self.write(|tx| {
-            let taken: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM users WHERE email = ?1)",
-                [&email],
-                |r| r.get(0),
+            let (taken, new): (bool, u32) = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE email = ?1),
+                    (SELECT count(*) FROM users
+                     WHERE unixepoch(created_at) > unixepoch() - ?2)",
+                params![email, NEW_AGAIN_AFTER.as_secs() as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
+            if new >= MAX_NEW {
+                return Err(Error::TooManyAccounts);
+            }
             if taken {
                 let why = "there is already an account with this email".to_string();
                 return Err(Problem::Invalid(why).into());

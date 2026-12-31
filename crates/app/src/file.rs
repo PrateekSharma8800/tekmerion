@@ -94,7 +94,6 @@ impl Files {
         let _turn = Turn::take(&self.busy, &user.id).ok_or_else(|| {
             Problem::Invalid("another file of yours is still being read. Try again soon".into())
         })?;
-        let _slot = self.slots.acquire().await;
         let failed = |why: &str| {
             if flag == READ_PDF {
                 Problem::Invalid(why.to_string())
@@ -114,7 +113,15 @@ impl Files {
         } else {
             "this file could not be read"
         };
-        let read = timeout(MAX_TIME, self.start(flag, file)).await;
+        let read = timeout(MAX_TIME, async {
+            let _slot = self
+                .slots
+                .acquire()
+                .await
+                .map_err(|_| io::Error::other("file reader closed"))?;
+            self.start(flag, file).await
+        })
+        .await;
         let read = read.map_err(|_| failed(timeout_msg))?;
         read.map_err(|e| {
             eprintln!("cannot start the program that reads files: {e}");
