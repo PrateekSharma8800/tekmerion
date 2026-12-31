@@ -82,10 +82,14 @@ where
 {
     let store = jobs.store();
     let due = blocking(store.clone(), |s| s.due(RECHECK)).await?
-        || jobs.retry_papers.lock().unwrap().is_none();
+        || jobs
+            .retry_papers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
     let mut watched = blocking(store.clone(), |s| s.watched()).await?;
     if !due {
-        let retry = jobs.retry_papers.lock().unwrap();
+        let retry = jobs.retry_papers.lock().unwrap_or_else(|e| e.into_inner());
         watched.retain(|one| {
             one.notice == Notice::NotChecked
                 || retry
@@ -133,7 +137,7 @@ where
         }
         blocking(store.clone(), |s| s.done_today(RECHECK)).await?;
     }
-    *jobs.retry_papers.lock().unwrap() = Some(retry);
+    *jobs.retry_papers.lock().unwrap_or_else(|e| e.into_inner()) = Some(retry);
     Ok(true)
 }
 

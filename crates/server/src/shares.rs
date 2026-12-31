@@ -73,7 +73,8 @@ impl Store {
         self.write(|tx| {
             tx.execute("DELETE FROM shares WHERE report_id = ?1", [report])?;
             Ok(())
-        })
+        })?;
+        self.empty_wal()
     }
 
     pub fn open_shared(&self, key: &str) -> Result<Shared> {

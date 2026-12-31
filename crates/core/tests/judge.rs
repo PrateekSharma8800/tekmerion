@@ -347,3 +347,29 @@ fn a_line_with_a_retracted_paper_needs_attention_even_if_another_backs_it() {
     cross(&mut r, &["s2"]);
     assert_eq!(r.need_attention(), 3);
 }
+
+#[test]
+fn a_line_citing_a_source_that_includes_a_retracted_one_needs_attention() {
+    let mut r = report(Kind::Draft, 4);
+    r.set_includes("s2", vec!["s3".into()]).unwrap();
+    r.set_includes("s3", vec!["s1".into(), "s2".into()])
+        .unwrap();
+    line(&mut r, &["c2", "c4"], &[]);
+    assert_eq!(r.need_attention(), 0);
+
+    r.set_notice("s1", Notice::Retracted, None).unwrap();
+    assert_eq!(r.need_attention(), 1);
+    r.set_notice("s1", Notice::Concern, None).unwrap();
+    assert_eq!(r.need_attention(), 1);
+
+    // Crossing out the retracted source means it was already looked at.
+    r.set_notice("s1", Notice::Retracted, None).unwrap();
+    cross(&mut r, &["s1"]);
+    assert_eq!(r.need_attention(), 0);
+
+    // Crossing out the citing review also clears its unseen transitive warning.
+    r.cross_out("s1", false).unwrap();
+    assert_eq!(r.need_attention(), 1);
+    cross(&mut r, &["s2"]);
+    assert_eq!(r.need_attention(), 0);
+}

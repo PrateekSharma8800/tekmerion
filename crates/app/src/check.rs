@@ -34,8 +34,44 @@ struct Shelf<'a, H> {
     whole: Mutex<HashSet<String>>,
 }
 
+fn bare_doi(doi: &str) -> Option<String> {
+    let doi = doi.trim().to_ascii_lowercase();
+    let bare = doi.split_once("doi.org/").map_or(&*doi, |(_, rest)| rest);
+    let bare = bare.strip_prefix("doi:").unwrap_or(bare).trim();
+    (!bare.is_empty()).then(|| bare.to_string())
+}
+
 fn key(paper: &Reference) -> String {
-    format!("{:?} {:?}", paper.doi, paper.url)
+    if let Some(doi) = paper.doi.as_deref().and_then(bare_doi).or_else(|| {
+        let url = paper.url.as_deref()?;
+        bare_doi(url.to_ascii_lowercase().split_once("doi.org/")?.1)
+    }) {
+        return format!("doi:{doi}");
+    }
+    if let Some(url) = paper
+        .url
+        .as_deref()
+        .map(|u| u.trim().trim_end_matches('/'))
+        .filter(|u| !u.is_empty())
+    {
+        return format!("url:{url}");
+    }
+    format!("title:{}", paper.title)
+}
+
+fn merge_references(references: &[Reference], same: &[usize]) -> Vec<Reference> {
+    let mut merged: Vec<Reference> = Vec::new();
+    for (reference, &at) in references.iter().zip(same) {
+        match merged.get_mut(at) {
+            Some(first) => {
+                let doi = first.doi.take().filter(|d| bare_doi(d).is_some());
+                first.doi = doi.or_else(|| reference.doi.clone());
+                first.url = first.url.take().or_else(|| reference.url.clone());
+            }
+            None => merged.push(reference.clone()),
+        }
+    }
+    merged
 }
 
 impl<H: Fetch> Papers for Shelf<'_, H> {
@@ -95,7 +131,18 @@ pub(crate) async fn check<T: Transport, H: Fetch>(
     let mut lines: Vec<Line> = draft.lines.iter().map(line).collect();
     let linked = match link(models, &mut lines).await {
         Ok(()) => {
-            let links = lines.into_iter().map(|l| (l.id, l.rests_on)).collect();
+            let links = lines
+                .into_iter()
+                .map(|l| {
+                    let mut rests_on = Vec::with_capacity(l.rests_on.len());
+                    for id in l.rests_on {
+                        if !rests_on.contains(&id) {
+                            rests_on.push(id);
+                        }
+                    }
+                    (l.id, rests_on)
+                })
+                .collect();
             store.save_links(report, links).map_err(failed)?;
             true
         }
@@ -281,6 +328,7 @@ async fn read<T: Transport, H: Fetch>(
     let whole = shelf.whole.into_inner().unwrap_or_else(|e| e.into_inner());
     // Two references to one paper became one source there.
     let same = same_papers(&references);
+    let merged = merge_references(&references, &same);
 
     let mut found = Vec::new();
     for w in now {
@@ -303,7 +351,7 @@ async fn read<T: Transport, H: Fetch>(
             quote: claim.quote.clone(),
             verdict: match verdict {
                 // The rest of the paper may say it.
-                Some(Verdict::NotSupported) if !whole.contains(&key(&references[at])) => {
+                Some(Verdict::NotSupported) if !whole.contains(&key(&merged[same[at]])) => {
                     Some(Verdict::Unclear)
                 }
                 other => other,
@@ -345,4 +393,45 @@ fn summary(draft: &Report, linked: bool) -> Option<String> {
         say.push("Couldn't work out which lines rest on other lines.".to_string());
     }
     (!say.is_empty()).then(|| say.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference(title: &str, doi: Option<&str>, url: Option<&str>) -> Reference {
+        Reference {
+            title: title.to_string(),
+            doi: doi.map(str::to_string),
+            url: url.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn merged_url_and_doi_references_keep_the_same_whole_key() {
+        let refs = [
+            reference("First", None, Some("https://doi.org/10.1000/ABC")),
+            reference("Second", Some("10.1000/abc"), None),
+        ];
+        let same = same_papers(&refs);
+        let merged = merge_references(&refs, &same);
+        assert_eq!(same, [0, 0]);
+        assert_eq!(key(&refs[0]), key(&merged[same[0]]));
+        assert_eq!(key(&refs[1]), key(&merged[same[1]]));
+        assert_eq!(key(&merged[0]), "doi:10.1000/abc");
+    }
+
+    #[test]
+    fn duplicate_url_references_with_trailing_slash_keep_the_same_whole_key() {
+        let refs = [
+            reference("First", Some("  "), Some("https://example.org/paper/")),
+            reference("Second", None, Some("https://example.org/paper")),
+        ];
+        let same = same_papers(&refs);
+        let merged = merge_references(&refs, &same);
+        assert_eq!(same, [0, 0]);
+        assert_eq!(key(&refs[0]), key(&merged[same[0]]));
+        assert_eq!(key(&refs[1]), key(&merged[same[1]]));
+        assert_eq!(key(&merged[0]), "url:https://example.org/paper");
+    }
 }
