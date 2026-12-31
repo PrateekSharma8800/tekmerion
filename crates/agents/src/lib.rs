@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 pub use analyst::{Score, correct, link, score, sources_of};
-pub use draft::{DraftLine, Papers, Reference, check_draft, same_papers};
+pub use draft::{
+    DraftLine, Papers, Reference, check_draft, check_draft_without_links, same_papers,
+};
 pub use limit::{Limiter, Limits};
 pub use planner::plan;
 pub use publish::{Proof, find_proof, publish, publish_for, suggest_repairs};
@@ -67,9 +69,9 @@ const MAX_ATTEMPTS: u32 = 5;
 const MAX_WAIT: Duration = Duration::from_secs(90);
 
 const GROUP_MAX_ITEMS: usize = 10;
-const GROUP_MAX_INPUT: u64 = 4_000;
+const GROUP_MAX_INPUT: u64 = 3_500;
 const CHECK_MAX_OUTPUT: u64 = 2_000;
-const PROMPT_OVERHEAD: u64 = 300;
+const PROMPT_OVERHEAD: u64 = 450;
 const OUTPUT_PER_ITEM: u64 = 150;
 /// Reasoning tokens also count as output.
 const OUTPUT_OVERHEAD: u64 = 500;
@@ -341,6 +343,7 @@ impl<T: Transport> Models<T> {
                 limiter.settle(id, usage.as_u64().unwrap_or(estimate)).await;
                 return Ok(data);
             }
+            limiter.settle(id, 0).await;
 
             let code = status.map_or("network".to_string(), |s| s.to_string());
             let text = data["error"]["message"].as_str().unwrap_or("no message");

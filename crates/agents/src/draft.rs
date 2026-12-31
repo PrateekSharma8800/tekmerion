@@ -114,6 +114,43 @@ pub async fn check_draft<T: Transport, P: Papers>(
     references: &[Reference],
     private_ai: bool,
 ) -> Result<String, Error> {
+    check_draft_inner(
+        models, papers, record, owner, title, lines, references, private_ai, true,
+    )
+    .await
+}
+
+/// Same as [`check_draft`], but skips calling the Analyst so chunked callers
+/// can link the full report once at the end.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_draft_without_links<T: Transport, P: Papers>(
+    models: &Models<T>,
+    papers: &P,
+    record: &Record,
+    owner: Option<&User>,
+    title: &str,
+    lines: &[DraftLine],
+    references: &[Reference],
+    private_ai: bool,
+) -> Result<String, Error> {
+    check_draft_inner(
+        models, papers, record, owner, title, lines, references, private_ai, false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_draft_inner<T: Transport, P: Papers>(
+    models: &Models<T>,
+    papers: &P,
+    record: &Record,
+    owner: Option<&User>,
+    title: &str,
+    lines: &[DraftLine],
+    references: &[Reference],
+    private_ai: bool,
+    do_link: bool,
+) -> Result<String, Error> {
     if !private_ai {
         return Err(Error::Api(
             "a private draft can't go to the free AI we use now".into(),
@@ -224,7 +261,7 @@ pub async fn check_draft<T: Transport, P: Papers>(
             ..Line::default()
         })
         .collect();
-    if linked.len() > 1 {
+    if do_link && linked.len() > 1 {
         link(models, &mut linked).await?;
     }
 

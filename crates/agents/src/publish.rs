@@ -334,10 +334,13 @@ pub(crate) fn add_findings(
         };
         ids.insert(source.id.as_str(), id);
     }
+    let mut added: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for claim in claims.iter().filter(|c| fits(c)) {
         let source_id = new_id(&ids, &claim.source_id)?;
         let known = |c: &core::Claim| c.source_id == source_id && c.quote == claim.quote;
-        if report.claims.iter().any(known) {
+        if report.claims.iter().any(known)
+            || !added.insert((source_id.clone(), claim.quote.clone()))
+        {
             continue;
         }
         let new = core::NewClaim {

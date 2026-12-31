@@ -61,15 +61,24 @@ pub async fn link<T: Transport>(models: &Models<T>, lines: &mut [Line]) -> Resul
                 .filter(|id| dropped.contains(*id))
                 .cloned()
                 .collect();
-            line.rests_on = links
+            let mut chosen: Vec<String> = Vec::new();
+            for id in links
                 .iter()
                 .filter(|l| l["id"].as_str() == Some(&line.id))
                 .flat_map(|l| l["rests_on"].as_array().into_iter().flatten())
                 .filter_map(Value::as_str)
                 .filter(|id| earlier.contains(*id))
-                .map(str::to_string)
-                .collect();
-            line.rests_on.extend(kept);
+            {
+                if !chosen.iter().any(|seen| seen == id) {
+                    chosen.push(id.to_string());
+                }
+            }
+            for id in kept {
+                if !chosen.contains(&id) {
+                    chosen.push(id);
+                }
+            }
+            line.rests_on = chosen;
         }
         if !line.dropped {
             earlier.insert(line.id.clone());

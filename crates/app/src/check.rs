@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use agents::{
-    DraftLine, Error, Line, LinkedBy, Models, Papers, Reference, Transport, check_draft, link,
-    same_papers,
+    DraftLine, Error, Line, LinkedBy, Models, Papers, Reference, Transport,
+    check_draft_without_links, link, same_papers,
 };
 use search::{Fetch, Library, Text};
 use server::{Checked, JobState, Store};
@@ -313,7 +313,7 @@ async fn read<T: Transport, H: Fetch>(
     };
     // On paper of its own, because the draft is in the record already.
     let scratch = Store::in_memory().map_err(failed)?;
-    let id = check_draft(
+    let id = check_draft_without_links(
         models,
         &shelf,
         &scratch,
