@@ -151,6 +151,31 @@ async fn stays_under_tokens_per_minute() {
     assert_eq!(start.elapsed().as_secs(), 60);
 }
 
+#[tokio::test(start_paused = true)]
+async fn failed_requests_release_reserved_tokens() {
+    let lim = Limiter::new(Limits {
+        requests_per_minute: 10,
+        tokens_per_minute: 100,
+        requests_per_day: 10,
+        tokens_per_day: Some(100),
+    });
+    let id = lim.reserve(80).await.unwrap();
+    lim.settle(id, 0).await;
+    lim.reserve(80).await.unwrap();
+
+    let big_prompt = "a".repeat(15_000);
+    let (_, models) = setup(vec![
+        fail(503, Some(1), ""),
+        groq_ok(json!({}), 50),
+        groq_ok(json!({}), 50),
+    ]);
+    let start = Instant::now();
+    models.check(&big_prompt).await.unwrap();
+    models.check("hi").await.unwrap();
+    // Only the 1s retry wait elapsed; the failed 7,001-token estimate did not stall the next call.
+    assert_eq!(start.elapsed().as_secs(), 1);
+}
+
 #[tokio::test]
 async fn grouped_checks_keep_order_and_never_guess() {
     // Three groups for 25 items. Item 3 is left out, and 99 is made up.

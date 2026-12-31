@@ -607,3 +607,23 @@ fn pdf_removes_ascending_page_numbers_behind_kept_header_on_two_pages() {
     assert!(!text.contains("Page 1"));
     assert!(!text.contains("Page 2"));
 }
+
+#[test]
+fn pdf_rejoins_hyphenated_words_and_acronym_or_digit_continuations() {
+    let pdf = build_multipage_pdf(&[
+        &["Students showed strong learn-", "Page 1"],
+        &["ing gains with", "Page 2"],
+        &["WHO guidance and COVID-", "Page 3"],
+        &[
+            "19 data [1].",
+            "References",
+            "[1] Rao (2024). Alpha.",
+            "Page 4",
+        ],
+    ]);
+    let text = search::read_pdf_text(&pdf).unwrap();
+    assert!(
+        text.contains("learning gains with\nWHO guidance and COVID-\n19 data [1]."),
+        "unexpected text: {text:?}"
+    );
+}

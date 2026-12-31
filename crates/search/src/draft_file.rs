@@ -170,11 +170,21 @@ fn strip_page_furniture(pages: &[String]) -> String {
     let mut text = String::new();
     for page in rows {
         for (i, row) in page.iter().enumerate() {
-            let apart = if i == 0 {
-                !goes_on(&text, row.text)
-            } else {
-                row.gap
-            };
+            let cont = i == 0 && goes_on(&text, row.text);
+            let dehyphen = cont
+                && row.text.starts_with(|c: char| c.is_lowercase())
+                && text.ends_with('-')
+                && text[..text.len() - 1]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphabetic);
+            if dehyphen {
+                // Rejoin a word split across a page break (matching quote::plain).
+                text.pop();
+                text.push_str(row.text);
+                continue;
+            }
+            let apart = if i == 0 { !cont } else { row.gap };
             if !text.is_empty() {
                 text.push_str(if apart { "\n\n" } else { "\n" });
             }
@@ -186,8 +196,43 @@ fn strip_page_furniture(pages: &[String]) -> String {
 
 /// Whether the first row of a page goes on with the sentence of the page before.
 fn goes_on(before: &str, row: &str) -> bool {
-    !before.ends_with(['.', '!', '?', ':'])
-        && row.starts_with(|c: char| c.is_lowercase() || c == '(' || c == '[')
+    if before.is_empty() || before.ends_with(['.', '!', '?', ':']) {
+        return false;
+    }
+    if row.starts_with(|c: char| c.is_lowercase() || c == '(' || c == '[') {
+        return true;
+    }
+    let last_word = before
+        .split_whitespace()
+        .next_back()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let connector = before.ends_with(['-', '–', ','])
+        || matches!(
+            last_word.as_str(),
+            "of" | "in"
+                | "by"
+                | "to"
+                | "for"
+                | "with"
+                | "and"
+                | "or"
+                | "the"
+                | "a"
+                | "an"
+                | "from"
+                | "as"
+                | "using"
+        );
+    if !connector {
+        return false;
+    }
+    if row.starts_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    let first = row.split_whitespace().next().unwrap_or("");
+    let letters: Vec<char> = first.chars().take_while(|c| c.is_alphabetic()).collect();
+    letters.len() >= 2 && letters.iter().all(|c| c.is_uppercase())
 }
 
 fn mark_repeated(rows: &[Vec<Row>], top: bool, drop: &mut [bool]) {
@@ -211,6 +256,9 @@ fn mark_repeated(rows: &[Vec<Row>], top: bool, drop: &mut [bool]) {
     }
 }
 
+/// Marks ascending page numbers at the top or bottom edge of consecutive pages.
+/// Skipped or image-only pages break `n ± 1` adjacency intentionally so real
+/// numbers (such as list indices or table values) are never stripped by mistake.
 fn mark_page_numbers(rows: &[Vec<Row>], top: bool, offset: usize, drop: &mut [bool]) {
     let nums: Vec<Option<(u32, PageNumKind)>> = rows
         .iter()
@@ -395,6 +443,10 @@ fn is_superscript_run(run: roxmltree::Node<'_, '_>) -> bool {
         .is_some_and(|a| a.value() == "superscript")
 }
 
+/// Extracts paragraph text from WordprocessingML XML.
+/// `<w:footnoteReference>` and `<w:endnoteReference>` markers are intentionally
+/// ignored so footnote numbers are never misread as inline superscript citations;
+/// `word/footnotes.xml` and `word/endnotes.xml` are parsed separately afterwards.
 fn extract_word_xml(xml_bytes: &[u8], skip_separators: bool) -> Result<String, String> {
     let xml = std::str::from_utf8(xml_bytes)
         .map_err(|_| "the Word document XML is not valid UTF-8".to_string())?;

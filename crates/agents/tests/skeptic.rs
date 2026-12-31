@@ -91,3 +91,73 @@ async fn finished_reviews_survive_a_limit() {
     review(&models, &mut claims).await.unwrap_err();
     assert_eq!(claims.iter().filter(|c| c.review.is_some()).count(), 10);
 }
+
+struct RecordingGroq {
+    sent: std::sync::Mutex<Vec<Value>>,
+}
+
+impl Transport for RecordingGroq {
+    async fn post(&self, _: &str, _: &[(&str, String)], body: &Value) -> Result<Reply, String> {
+        self.sent.lock().unwrap().push(body.clone());
+        let prompt = body["messages"][0]["content"].as_str().unwrap_or("");
+        let items_json = prompt.split("ITEMS:\n").nth(1).unwrap_or("[]");
+        let parsed: Vec<Value> = serde_json::from_str(items_json).unwrap_or_default();
+        let answers: Vec<Value> = parsed
+            .iter()
+            .filter_map(|row| row["n"].as_u64())
+            .map(|n| json!({ "n": n, "answer": { "verdict": "supported" } }))
+            .collect();
+        let content = json!({ "answers": answers }).to_string();
+        Ok(Reply {
+            status: 200,
+            retry_after: None,
+            body: json!({
+                "choices": [{ "message": { "content": content }, "finish_reason": "stop" }],
+                "usage": { "total_tokens": 500 },
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn max_size_record_stays_under_groq_tpm_limit() {
+    let keys = Keys {
+        groq: Some("test".into()),
+        ..Keys::default()
+    };
+    let transport = std::sync::Arc::new(RecordingGroq {
+        sent: std::sync::Mutex::new(Vec::new()),
+    });
+    struct Shared(std::sync::Arc<RecordingGroq>);
+    impl Transport for Shared {
+        async fn post(
+            &self,
+            url: &str,
+            headers: &[(&str, String)],
+            body: &Value,
+        ) -> Result<Reply, String> {
+            self.0.post(url, headers, body).await
+        }
+    }
+    let models = Models::new(Shared(transport.clone()), keys);
+    // 40 claims with 120-char text push skeptic's RECORD up to RECORD_MAX_CHARS (4,500).
+    let mut claims: Vec<Claim> = (0..40)
+        .map(|i| Claim {
+            id: format!("c{i}"),
+            text: "x".repeat(120),
+            quote: "quoted evidence ".repeat(15),
+            source_id: format!("s{i}"),
+            review: None,
+        })
+        .collect();
+    review(&models, &mut claims).await.unwrap();
+    let sent = transport.sent.lock().unwrap();
+    assert!(sent.len() >= 2, "expected batching across multiple calls");
+    for req in sent.iter() {
+        let prompt = req["messages"][0]["content"].as_str().unwrap();
+        let max_out = req["max_completion_tokens"].as_u64().unwrap();
+        let est = prompt.len() as u64 / 3 + 1 + max_out;
+        assert!(est <= 8_000, "estimated {est} tokens exceeded 8,000 TPM");
+    }
+    assert!(claims.iter().all(|c| c.review.is_some()));
+}
