@@ -21,14 +21,16 @@ type Got = { report: Record_; standing: Judged[]; leaning: Leaning[] };
 export default function RecordTower({ id }: { id: string }) {
   const [got, setGot] = useState<Got | null>(null);
   const [why, setWhy] = useState("");
+  const [needSignIn, setNeedSignIn] = useState(false);
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
 
   const read = useCallback(async () => {
     const [report, standing, leaning] = await Promise.all([readRecord(id), readStanding(id), readLeaning(id)]);
-    if (!report.ok) return setWhy(report.why);
-    if (!standing.ok) return setWhy(standing.why);
-    if (!leaning.ok) return setWhy(leaning.why);
+    if (!report.ok) { setNeedSignIn(report.status === 401); return setWhy(report.why); }
+    if (!standing.ok) { setNeedSignIn(standing.status === 401); return setWhy(standing.why); }
+    if (!leaning.ok) { setNeedSignIn(leaning.status === 401); return setWhy(leaning.why); }
+    setNeedSignIn(false);
     setWhy("");
     setGot({ report: report.data, standing: standing.data, leaning: leaning.data });
   }, [id]);
@@ -62,7 +64,7 @@ export default function RecordTower({ id }: { id: string }) {
 
   if (!got) {
     return why
-      ? <p className="tower-say" role="alert">{why} <Link href="/sign-in">Sign in</Link></p>
+      ? <p className="tower-say" role="alert">{why}{needSignIn && <> <Link href="/sign-in">Sign in</Link></>}</p>
       : <p role="status">Building your tower…</p>;
   }
 

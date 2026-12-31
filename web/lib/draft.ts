@@ -241,22 +241,24 @@ export async function lookUp(doi: string, { get = fetch, wait = pause, signal }:
     if (signal?.aborted) throw new Error("A newer check has started");
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000), pass = () => stop.abort();
     signal?.addEventListener("abort", pass);
-    let r: Reply;
-    try { r = await get("https://api.crossref.org/works/" + encodeURIComponent(doi), { signal: stop.signal }); }
-    catch (e) {
+    try {
+      let r: Reply;
+      try { r = await get("https://api.crossref.org/works/" + encodeURIComponent(doi), { signal: stop.signal }); }
+      catch (e) {
+        if (signal?.aborted) throw e;
+        // When Crossref says "slow down", a browser can't read that answer and reports a network error. So try again.
+        if (tries < 2 && !stop.signal.aborted && globalThis.navigator?.onLine !== false) { await wait(2000 * (tries + 1)); continue; }
+        return { status: "unknown", why: "Crossref could not be reached" };
+      }
+      if (r.status === 404) return { status: "unknown", why: "not in Crossref" };
+      if ((r.status === 429 || r.status >= 500) && tries < 2) { await wait(Math.min(10, +(r.headers.get("retry-after") ?? 0) || 2 * (tries + 1)) * 1000); continue; }
+      if (!r.ok) return { status: "unknown", why: "Crossref gave an error" };
+      try { const w = (await r.json()).message as Work; return { status: readNotice(w), title: plain((w.title || [])[0] || "") }; }
+      catch (e) { if (signal?.aborted) throw e; return { status: "unknown", why: "Crossref's answer could not be read" }; }
+    } finally {
       clearTimeout(timer);
-      if (signal?.aborted) throw e;
-      // When Crossref says "slow down", a browser can't read that answer and reports a network error. So try again.
-      if (tries < 2 && !stop.signal.aborted && globalThis.navigator?.onLine !== false) { await wait(2000 * (tries + 1)); continue; }
-      return { status: "unknown", why: "Crossref could not be reached" };
+      signal?.removeEventListener("abort", pass);
     }
-    if (!r.ok) clearTimeout(timer);
-    if (r.status === 404) return { status: "unknown", why: "not in Crossref" };
-    if ((r.status === 429 || r.status >= 500) && tries < 2) { await wait(Math.min(10, +(r.headers.get("retry-after") ?? 0) || 2 * (tries + 1)) * 1000); continue; }
-    if (!r.ok) return { status: "unknown", why: "Crossref gave an error" };
-    try { const w = (await r.json()).message as Work; return { status: readNotice(w), title: plain((w.title || [])[0] || "") }; }
-    catch (e) { if (signal?.aborted) throw e; return { status: "unknown", why: "Crossref's answer could not be read" }; }
-    finally { clearTimeout(timer); }
   }
 }
 

@@ -4,7 +4,7 @@ export type Stage = "search" | "check" | "write" | "link";
 export type RunState = "awaiting_approval" | "done" | { working: Stage } | { ask_user: { stage: Stage; problem: string } };
 
 export type RunSource = { id: string; title: string; retracted: boolean };
-export type Review = { verdict: "supported" | "not_supported" | "unclear"; origin: string | null; disputed_by: string[] };
+export type Review = { verdict: "supported" | "not_supported" | "unclear" | "could_not_open"; origin: string | null; disputed_by: string[] };
 export type RunClaim = { id: string; text: string; quote: string; source_id: string; review: Review | null };
 export type RunLine = { id: string; text: string; claims: string[]; rests_on: string[]; linked_by: "agent" | "user" };
 
