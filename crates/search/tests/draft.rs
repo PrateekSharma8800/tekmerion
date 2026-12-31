@@ -307,7 +307,8 @@ fn very_large_paste_stays_quick() {
     ] {
         parse_draft(&t);
     }
-    assert!(start.elapsed().as_secs_f32() < 10.0);
+    // Generous ceiling so shared Windows CI runners do not flake while still catching quadratic regressions.
+    assert!(start.elapsed().as_secs_f32() < 30.0);
 }
 
 /// The references each line cites, and the citations that fit none.

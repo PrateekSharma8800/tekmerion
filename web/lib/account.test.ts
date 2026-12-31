@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { getSession, googleWhy, NO_SERVER, signIn, signOut, signUp } from "./account.ts";
+import { changePassword, deleteAccount, forgotPassword, getSession, googleWhy, nextPath, NO_SERVER, resetPassword, signIn, signOut, signUp } from "./account.ts";
 
 const real = globalThis.fetch;
 afterEach(() => {
@@ -43,11 +43,38 @@ test("an answer that isn't the backend's says the server wasn't reached", async 
 
 test("only a 401 means signed out", async () => {
   backend(200, { email: "a@b.in" });
-  assert.deepEqual(await getSession(), { state: "in", email: "a@b.in" });
+  assert.deepEqual(await getSession(), { state: "in", email: "a@b.in", hasPassword: true });
+  backend(200, { email: "a@b.in", has_password: false });
+  assert.deepEqual(await getSession(), { state: "in", email: "a@b.in", hasPassword: false });
   backend(401, { error: "sign in first" });
   assert.deepEqual(await getSession(), { state: "out" });
   backend(404, "not found");
   assert.deepEqual(await getSession(), { state: "unavailable" });
+});
+
+test("nextPath only allows same-origin paths", () => {
+  assert.equal(nextPath("?next=%2Fcheck%23report%3Dr1"), "/check#report=r1");
+  assert.equal(nextPath("?next=https://evil.example"), null);
+  assert.equal(nextPath("?next=//evil.example"), null);
+  assert.equal(nextPath("?next=/\\evil"), null);
+  assert.equal(nextPath(""), null);
+});
+
+test("password reset, change and account deletion talk to the expected endpoints", async () => {
+  let asked = backend(202, null);
+  assert.deepEqual(await forgotPassword("a@b.in"), { ok: true });
+  assert.deepEqual(asked[0], { path: "/api/account/forgot", method: "POST", body: { email: "a@b.in" } });
+
+  asked = backend(200, { email: "a@b.in" });
+  assert.deepEqual(await resetPassword("k123", "long enough"), { ok: true, email: "a@b.in" });
+  assert.deepEqual(asked[0], { path: "/api/account/reset", method: "POST", body: { key: "k123", new_password: "long enough" } });
+
+  asked = backend(204, null);
+  assert.deepEqual(await changePassword(undefined, "new password"), { ok: true });
+  assert.deepEqual(asked[0], { path: "/api/account/password", method: "PUT", body: { new_password: "new password" } });
+
+  asked = backend(403, { error: "sign in again" });
+  assert.deepEqual(await deleteAccount(undefined), { ok: false, status: 403, why: "Sign in again." });
 });
 
 test("signing out is done only when the backend says so", async () => {

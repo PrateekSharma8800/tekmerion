@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { count, getChanges, getRun, headline, linkOf, looking, summarize, type Changes, type Row, type State } from "../../lib/check";
+import { count, getChanges, getProof, getRun, getSavedRun, headline, linkOf, looking, summarize, type Changes, type Proof, type Row, type State } from "../../lib/check";
 import {
   crossOut, dropSuggestion, papersOf, readIncluded, readRecord, readStanding, repair, setIncludes, setPapers,
   type Included, type Judged, type Record_, type RecordLine,
@@ -29,6 +29,8 @@ export default function Result({ id }: { id: string }) {
   const [finding, setFinding] = useState("");
   const [searching, setSearching] = useState(false);
   const [waited, setWaited] = useState(false);
+  const [proof, setProof] = useState<Proof | null>(null);
+  const [proofMsg, setProofMsg] = useState("");
 
   const read = useCallback(async () => {
     const [report, standing, log] = await Promise.all([readRecord(id), readStanding(id), readReviews(id)]);
@@ -80,6 +82,29 @@ export default function Result({ id }: { id: string }) {
     await read();
   }
 
+  async function downloadSavedRun() {
+    const got = await getSavedRun(id);
+    if (!got.ok) return setWhy(got.why);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(got.data, null, 2)], { type: "application/json;charset=utf-8" }));
+    const name = report.title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "report";
+    link.download = `${name}.saved-run.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  async function checkProof() {
+    setProofMsg("Computing hash chain…");
+    const got = await getProof(id);
+    if (!got.ok) {
+      setProof(null);
+      setProofMsg(got.why);
+      return;
+    }
+    setProof(got.data);
+    setProofMsg("");
+  }
+
   if (!got) return why ? <p className="check-why" role="alert">{why}</p> : <p role="status">Reading the report…</p>;
 
   const { report, standing } = got;
@@ -96,6 +121,17 @@ export default function Result({ id }: { id: string }) {
       {report.saved_run && <p className="check-card">A saved run from {report.saved_run.slice(0, 10)}. It is not live.</p>}
       <a href={`/tower#report=${encodeURIComponent(id)}`}>Open as a tower</a>
       <a href={`#steps=${encodeURIComponent(id)}`}>Watch how it was made</a>
+      <div className="check-actions">
+        <button type="button" className="check-back" onClick={() => void downloadSavedRun()}>Download saved run</button>
+        <button type="button" className="check-back" onClick={() => void checkProof()}>Verify log hash</button>
+      </div>
+      {proofMsg && <p role="status">{proofMsg}</p>}
+      {proof && (
+        <p className="check-card" role="status">
+          <small>{proof.algorithm} · {proof.rows} rows</small><br />
+          <code>{proof.root}</code>
+        </p>
+      )}
       <p className="check-card" role="status">
         <b>{top.first}</b>{" "}
         {unchecked} of {count(total, "line")} {unchecked === 1 ? "was" : "were"} not checked. {top.more.join(" ")}
