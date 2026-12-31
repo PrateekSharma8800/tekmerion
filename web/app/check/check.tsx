@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
-import { approve, ask, cantSend, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
+import { approve, ask, cantSend, getRun, NO_ANSWER, resume, saveFile, saveText, searchAgain, type Job } from "../../lib/check";
 import { stripPii } from "../../lib/pii";
 import type { Run as Snapshot } from "../../lib/run";
 import { addRun, fromRuns, openSavedRun } from "../../lib/watch";
@@ -46,7 +46,10 @@ export default function Check() {
         {!session && <p role="status">Checking…</p>}
         {session?.state === "unavailable" && <p role="alert">{NO_ANSWER}</p>}
         {session?.state === "out" && (
-          <p className="check-card">Sign in to check a draft, so only you can see it. <Link href="/sign-in">Sign in</Link></p>
+          <p className="check-card">
+            Sign in to check a draft, so only you can see it.{" "}
+            <Link href={`/sign-in?next=${encodeURIComponent(typeof location === "undefined" ? "/check" : `${location.pathname}${location.hash}`)}`}>Sign in</Link>
+          </p>
         )}
         {session?.state === "in" && (
           <>
@@ -202,7 +205,12 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
       {stopped && (
         <>
           <p role="alert">{job.message ?? "The run stopped."}</p>
-          <button type="button" className="check-go" onClick={() => void act(resume(id))}>Try again</button>
+          <div className="check-actions">
+            <button type="button" className="check-go" onClick={() => void act(resume(id))}>Try again</button>
+            {job.state === "needs_user" && (
+              <button type="button" className="check-back" onClick={() => void act(searchAgain(id))}>Search again</button>
+            )}
+          </div>
         </>
       )}
     </div>

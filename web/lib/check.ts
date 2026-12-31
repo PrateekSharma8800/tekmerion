@@ -50,8 +50,16 @@ export const ask = (question: string) => call<Job>("/api/runs", json("POST", { q
 export const getRun = (id: string) => call<Job>(`/api/runs/${at(id)}`);
 export const approve = (id: string, plan: string[]) => call<Job>(`/api/runs/${at(id)}/plan`, json("PUT", { plan }));
 export const resume = (id: string) => call<Job>(`/api/runs/${at(id)}/resume`, { method: "POST" });
+export const searchAgain = (id: string) => call<Job>(`/api/runs/${at(id)}/search-again`, { method: "POST" });
 export const getReport = (id: string) => call<Report>(`/api/reports/${at(id)}`);
 export const getStanding = (id: string) => call<Standing[]>(`/api/reports/${at(id)}/standing`);
+export type Proof = { algorithm: string; rows: number; root: string };
+export const getProof = (id: string) => call<Proof>(`/api/reports/${at(id)}/proof`);
+export const getSavedRun = (id: string) => call<unknown>(`/api/reports/${at(id)}/saved-run`);
+export type NewsItem = { report: string; source: string; title: string; lines: string[]; found_at: string };
+export const getNews = () => call<NewsItem[]>("/api/news");
+export const getMail = () => call<{ on: boolean }>("/api/mail");
+export const setMail = (on: boolean) => call<{ on: boolean }>("/api/mail", json("PUT", { on }));
 
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
