@@ -373,3 +373,60 @@ fn a_line_citing_a_source_that_includes_a_retracted_one_needs_attention() {
     cross(&mut r, &["s2"]);
     assert_eq!(r.need_attention(), 0);
 }
+
+#[test]
+fn disputed_by_leaves_state_unchanged_in_judge() {
+    let mut r = report(Kind::Draft, 2);
+    r.set_review(
+        "c1",
+        Review {
+            verdict: Verdict::Supported,
+            origin: None,
+            disputed_by: vec!["c2".into()],
+        },
+    )
+    .unwrap();
+    line(&mut r, &["c1"], &[]);
+    // Disputes stay a UI flag (web/lib/decide.ts) rather than flipping State in judge.rs.
+    let now = r.judge();
+    assert_eq!(now[0].state, State::Stands);
+    assert_eq!(now[0].reason, None);
+}
+
+#[test]
+fn not_supported_beats_retracted_and_not_checked_beats_not_independent() {
+    let mut r = report(Kind::Draft, 3);
+    // NotSupported yields Backing::None even on a retracted source, so the line falls.
+    r.set_notice("s1", Notice::Retracted, None).unwrap();
+    review(&mut r, "c1", Verdict::NotSupported, None);
+    line(&mut r, &["c1"], &[]);
+
+    // Mixing a NotIndependent claim (s2 includes crossed-out s3) with Unclear/CouldNotOpen
+    // keeps the line in NotChecked (Reason::LeftNotChecked).
+    let mut r2 = report(Kind::Draft, 3);
+    r2.set_includes("s2", vec!["s3".into()]).unwrap();
+    cross(&mut r2, &["s3"]);
+    review(&mut r2, "c1", Verdict::Unclear, None);
+    line(&mut r2, &["c1", "c2"], &[]);
+
+    let mut r3 = report(Kind::Draft, 2);
+    r3.set_notice("s2", Notice::Retracted, None).unwrap();
+    review(&mut r3, "c1", Verdict::CouldNotOpen, None);
+    line(&mut r3, &["c1", "c2"], &[]);
+
+    let j1 = r.judge();
+    assert_eq!(
+        (j1[0].state, j1[0].reason),
+        (State::Falls, Some(Reason::NotSupported))
+    );
+    let j2 = r2.judge();
+    assert_eq!(
+        (j2[0].state, j2[0].reason),
+        (State::NotChecked, Some(Reason::LeftNotChecked))
+    );
+    let j3 = r3.judge();
+    assert_eq!(
+        (j3[0].state, j3[0].reason),
+        (State::NotChecked, Some(Reason::LeftNotChecked))
+    );
+}
