@@ -66,6 +66,7 @@ pub fn app_with(store: Store, https: bool, more: Router) -> Router {
     let report = Router::new()
         .route("/", get(get_report).delete(delete_report))
         .route("/log", get(get_log))
+        .route("/proof", get(get_proof))
         .route("/saved-run", get(save_run))
         .route("/standing", get(get_standing))
         .route("/leaning", get(get_leaning))
@@ -288,6 +289,35 @@ async fn open_run(
 
 async fn get_log(State(s): State<Store>, Path(id): Path<String>) -> Result<Json<Vec<Entry>>> {
     Ok(Json(run(s, move |s| s.log(&id)).await?))
+}
+
+#[derive(Serialize)]
+struct Proof {
+    algorithm: &'static str,
+    rows: usize,
+    root: String,
+}
+
+/// Deterministic SHA-256 hash chain over every append-only log row, so an
+/// external copy of `root` detects silent edits even by a server operator.
+async fn get_proof(State(s): State<Store>, Path(id): Path<String>) -> Result<Json<Proof>> {
+    use sha2::{Digest, Sha256};
+    let entries = run(s, move |s| s.log(&id)).await?;
+    let mut prev = [0u8; 32];
+    for entry in &entries {
+        let mut h = Sha256::new();
+        h.update(prev);
+        let bytes = serde_json::to_vec(entry)
+            .map_err(|e| Error::Database(format!("cannot hash log row: {e}")))?;
+        h.update(bytes);
+        prev = h.finalize().into();
+    }
+    let root: String = prev.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(Json(Proof {
+        algorithm: "sha256-chain-v1",
+        rows: entries.len(),
+        root,
+    }))
 }
 
 async fn get_standing(
