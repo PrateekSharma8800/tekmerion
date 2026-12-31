@@ -9,7 +9,7 @@ use agents::{
     DraftLine, Error, Line, LinkedBy, Models, Papers, Reference, Transport,
     check_draft_without_links, link, same_papers,
 };
-use search::{Fetch, Library, Text};
+use search::{Fetch, Library, Text, select_passages};
 use server::{Checked, JobState, Store};
 use tekmerion_core::{Claim, LinkedBy as Linked, Notice, Problem, Report, Verdict};
 
@@ -17,6 +17,8 @@ use crate::added::Added;
 
 /// Saved after so many papers, so a limit or a restart loses little.
 const AT_ONCE: usize = 5;
+/// Long papers are trimmed via BM25 to fit inside the model check window.
+const MAX_CHECK_PAPER: usize = 55_000;
 
 /// One line and one paper it cites, by their places in the report.
 struct Waiting {
@@ -31,6 +33,8 @@ struct Shelf<'a, H> {
     http: &'a H,
     /// The user's own copy. Then nothing is asked from the libraries.
     added: Option<&'a Added>,
+    /// Draft lines used as BM25 queries when a paper exceeds `MAX_CHECK_PAPER`.
+    queries: Vec<String>,
     whole: Mutex<HashSet<String>>,
 }
 
@@ -84,7 +88,9 @@ impl<H: Fetch> Papers for Shelf<'_, H> {
                 (opened.text, opened.whole)
             }
         };
-        if whole {
+        let (text, trimmed) = select_passages(&text, &self.queries, MAX_CHECK_PAPER);
+        // Never mark a trimmed excerpt as the whole paper, so missing quotes stay "unclear".
+        if whole && !trimmed {
             let mut whole = self.whole.lock().unwrap_or_else(|e| e.into_inner());
             whole.insert(key(paper));
         }
@@ -309,6 +315,7 @@ async fn read<T: Transport, H: Fetch>(
         library,
         http,
         added,
+        queries: asked.iter().map(|l| l.text.clone()).collect(),
         whole: Mutex::default(),
     };
     // On paper of its own, because the draft is in the record already.
