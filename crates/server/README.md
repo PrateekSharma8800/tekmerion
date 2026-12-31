@@ -68,6 +68,7 @@ Every path below starts with `/api/reports`.
 | `GET /{report}?at={n}`: the report as it was after log row `n` | |
 | `DELETE /{report}`: deletes the report for good | |
 | `GET /{report}/log` | |
+| `GET /{report}/proof` | SHA-256 hash chain over every log row (`algorithm`, `rows`, `root`) |
 | `GET /{report}/saved-run`: the report and its log as one file | |
 | `GET /{report}/standing`: what stands, falls, needs a check or was never checked | |
 | `GET /{report}/leaning`: for each source, the lines that would fall or need a check without it. The heaviest source comes first | |
