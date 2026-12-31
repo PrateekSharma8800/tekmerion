@@ -18,10 +18,10 @@ Built by Team Outliers for GENISYS '27, problem statement 05 (AgentForge).
 | Cross-out page (`prototype/`) | Works. The report in it was written by hand from real papers. No AI runs in it. |
 | Draft check (`prototype/`) | Works. Paste text with numbered citations, and it looks up each DOI in Crossref for a retraction. No AI runs in it. |
 | Agents and search (`crates/agents`, `crates/search`) | Connected to the backend in `crates/app`. One question has run from start to finish with the real AI models. Nobody has checked its lines by hand yet. |
-| Draft in the backend (`crates/app`) | Online. Send it the text of a draft, and it finds the lines, citations and references, looks up each DOI in Crossref, and looks again every day. It can also open each paper and check whether it says what the line says, but that part is off until we have an AI plan that keeps drafts private. |
-| Claim record (`crates/core`, `crates/server`) | Online. Saves reports, sources, claims and lines, and has an API with accounts. It also works out what falls when a source is crossed out. |
-| Tower (`web/`, at `/tower`) | Works. Paste text with numbered citations and it shows which paper most lines stand on, and what falls without it. It looks up each DOI in Crossref. No AI runs in it. |
-| Rest of the website (`web/`) | Shows a report written by hand. It passes `/api` on to the backend, but no screen uses it yet. |
+| Draft in the backend (`crates/app`) | Online. Accepts pasted text, Word (`.docx`) and PDF files, finds lines, citations and references, looks up each DOI in Crossref, and rechecks daily. Also supports confirming DOIs for references without one, checking reviews for included papers, adding your own PDF for an unopened paper, and comparing draft versions. AI checks against cited papers stay off until we have a paid AI plan that keeps drafts private (`TEKMERION_PRIVATE_AI=1`). |
+| Claim record (`crates/core`, `crates/server`) | Online. Saves reports, sources, claims and lines in SQLite with an append-only log, accounts, Google sign-in, daily backups, and read-only supervisor share links (`/shared#<key>`). |
+| Tower (`web/`, at `/tower`) | Works. Paste text with numbered citations and it shows which paper most lines stand on, and what falls without it. Looks up each DOI in Crossref. `/tower#report=<id>` shows a saved report from the live backend. |
+| Website (`web/`) | Live at `tekmerion.vercel.app`. `/check` handles drafts, files, questions, saved reports, new versions, crossing out, adding a PDF, finding a DOI, supervisor share links, unsettled line decisions and export. `/`, `/agents` and `/mobile` showcase a hand-written sample (with live Crossref checks on the home demo). `/privacy` documents data handling. |
 
 To try it, open `prototype/index.html` in a browser. There is nothing to install.
 
@@ -35,7 +35,7 @@ The rule that decides what falls is in `crates/core/src/judge.rs`. The prototype
 |---|---|---|
 | Finale | Paste a draft or ask a question. Cross out a source, see what falls, get a suggested new line | 8 in 10 of the right lines fall in our 10-question test |
 | Pilot | Word and PDF files, accounts, private drafts, with 10 students | 5 of the 10 come back on their own |
-| Later | Checks your sources daily after you hand the report in, and emails you if one falls. A view for supervisors | |
+| Later | Daily source checks with retraction emails (backend ready; SMTP not configured yet) and polish on the supervisor view (`/shared#<key>` is live) | |
 
 Some rules hold at every stage. It never says "all good", and lists what it couldn't check. It suggests a new line, but never changes your draft by itself. Private drafts never go to a free AI tier. We use one until the pilot, so until then the AI checks run only on public text.
 

@@ -211,5 +211,5 @@ The agents don't touch a report with `kind: draft` unless `TEKMERION_PRIVATE_AI=
 
 ## Known gaps
 
-- If the program stops in the second in which a finished run becomes a report, the user can find a half-saved copy next to the whole one.
+- If the program stops in the second between publishing a finished report and marking the job done, recovery can publish a duplicate copy.
 - Search keeps nothing from a step that was cut off, so that step costs its tokens again.
