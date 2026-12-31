@@ -462,6 +462,28 @@ async fn asking_what_it_leans_on_changes_nothing() {
     );
 }
 
+#[tokio::test]
+async fn proof_endpoint_returns_deterministic_sha256_chain() {
+    let app = app(Store::in_memory().unwrap()).await;
+    let at = small(&app).await;
+    let first = ok(&app, "GET", &format!("{at}/proof"), Value::Null).await;
+    let second = ok(&app, "GET", &format!("{at}/proof"), Value::Null).await;
+    assert_eq!(first, second);
+    assert_eq!(first["algorithm"], "sha256-chain-v1");
+    assert_eq!(first["root"].as_str().unwrap().len(), 64);
+    let rows_before = first["rows"].as_u64().unwrap();
+    ok(
+        &app,
+        "PUT",
+        &format!("{at}/sources/s1/crossed-out"),
+        json!({ "crossed_out": true }),
+    )
+    .await;
+    let after = ok(&app, "GET", &format!("{at}/proof"), Value::Null).await;
+    assert_eq!(after["rows"].as_u64().unwrap(), rows_before + 1);
+    assert_ne!(after["root"], first["root"]);
+}
+
 #[test]
 fn a_file_from_before_lines_could_be_dropped_still_opens() {
     let path = std::env::temp_dir().join(format!("tekmerion-old-{}.db", std::process::id()));

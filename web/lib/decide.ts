@@ -93,3 +93,55 @@ export function exportText(report: Record_, standing: Judged[], log: Entry[] = [
   report.sources.forEach((s, i) => out.push(`(${i + 1}) ${s.title}${s.doi && !s.title.toLowerCase().includes(s.doi.toLowerCase()) ? ` https://doi.org/${s.doi}` : ""} [${NOTICE[s.notice]}]${s.crossed_out ? " [Crossed out]" : ""}`));
   return out.join("\n") + "\n";
 }
+
+// Same report as Markdown, preserving user wording and listing suggestions beside their lines.
+export function exportMarkdown(report: Record_, standing: Judged[], log: Entry[] = []) {
+  const number = numbers(report);
+  const state = (id: string): State => standing.find((s) => s.line === id)?.state ?? "not_checked";
+  const source = (id: string) => `(${report.sources.findIndex((s) => s.id === id) + 1})`;
+  const kept = report.lines.filter((l) => !l.dropped);
+  const open = new Set(unsettled(report).map((l) => l.id));
+  const out = [`# ${report.title}`, "", `> ${kept.filter((l) => state(l.id) === "not_checked").length} of ${kept.length} lines were not checked.`, ""];
+  for (const line of kept) {
+    const label = `${SAID[state(line.id)]}${!open.has(line.id) ? "" : marked(report, line, log) ? ", marked unverified by you" : ", unsettled"}`;
+    out.push(`- **L${number.get(line.id)} (${label}):** ${line.text} ${papersOf(report, line).map(source).join(" ")}`.trim());
+    if (line.suggestion) out.push(`  - *Suggested, not applied:* ${line.suggestion.text}`);
+  }
+  const gone = report.lines.filter((l) => l.dropped);
+  if (gone.length) out.push("", `Left out by you: line ${gone.map((l) => number.get(l.id)).join(", ")}.`);
+  out.push("", "## Sources", "");
+  report.sources.forEach((s, i) => {
+    const doi = s.doi && !s.title.toLowerCase().includes(s.doi.toLowerCase()) ? ` — https://doi.org/${s.doi}` : "";
+    out.push(`${i + 1}. ${s.title}${doi} \`[${NOTICE[s.notice]}]\`${s.crossed_out ? " `[Crossed out]`" : ""}`);
+  });
+  return out.join("\n") + "\n";
+}
+
+// Structured JSON export for downstream tools, mirroring ResearchOS stateless exports.
+export function exportJson(report: Record_, standing: Judged[], log: Entry[] = []) {
+  const number = numbers(report);
+  const state = (id: string): State => standing.find((s) => s.line === id)?.state ?? "not_checked";
+  const open = new Set(unsettled(report).map((l) => l.id));
+  return JSON.stringify({
+    title: report.title,
+    lines: report.lines.filter((l) => !l.dropped).map((line) => ({
+      number: number.get(line.id),
+      id: line.id,
+      text: line.text,
+      state: state(line.id),
+      unsettled: open.has(line.id),
+      marked_unverified_by_user: open.has(line.id) && marked(report, line, log),
+      sources: papersOf(report, line),
+      suggestion: line.suggestion?.text ?? null,
+    })),
+    dropped_lines: report.lines.filter((l) => l.dropped).map((l) => number.get(l.id)),
+    sources: report.sources.map((s, i) => ({
+      number: i + 1,
+      id: s.id,
+      title: s.title,
+      doi: s.doi,
+      notice: s.notice,
+      crossed_out: Boolean(s.crossed_out),
+    })),
+  }, null, 2) + "\n";
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { canMark, dropLine, exportText, marked, markUnverified, sharing, sides, unsettled, type Entry, type Reviewed } from "../../lib/decide";
+import { canMark, dropLine, exportJson, exportMarkdown, exportText, marked, markUnverified, sharing, sides, unsettled, type Entry, type Reviewed } from "../../lib/decide";
 import { numbers, type Judged, type Record_ } from "../../lib/record";
 
 type Change = (what: () => Promise<{ ok: boolean; why?: string }>) => Promise<boolean>;
@@ -81,10 +81,12 @@ export function Export({ report, standing, log }: { report: Record_; standing: J
   const text = exportText(report, standing, log);
   const open = unsettled(report).filter((line) => !marked(report, line, log)).length;
 
-  function save() {
+  function save(ext: "txt" | "md" | "json") {
+    const content = ext === "md" ? exportMarkdown(report, standing, log) : ext === "json" ? exportJson(report, standing, log) : text;
+    const mime = ext === "md" ? "text/markdown" : ext === "json" ? "application/json" : "text/plain";
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    link.download = `${report.title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "report"}.txt`;
+    link.href = URL.createObjectURL(new Blob([content], { type: `${mime};charset=utf-8` }));
+    link.download = `${report.title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "report"}.${ext}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
@@ -101,7 +103,11 @@ export function Export({ report, standing, log }: { report: Record_; standing: J
         <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} />
         <span>I have read this report and approve it</span>
       </label>
-      <button type="button" className="check-go" disabled={!approved} onClick={save}>Download</button>
+      <div className="check-actions">
+        <button type="button" className="check-go" disabled={!approved} onClick={() => save("txt")}>Download .txt</button>
+        <button type="button" className="check-back" disabled={!approved} onClick={() => save("md")}>Markdown</button>
+        <button type="button" className="check-back" disabled={!approved} onClick={() => save("json")}>JSON</button>
+      </div>
     </div>
   );
 }

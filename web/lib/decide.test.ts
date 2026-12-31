@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exportText, marked, markUnverified, sharing, sides, unsettled, type Reviewed } from "./decide.ts";
+import { exportJson, exportMarkdown, exportText, marked, markUnverified, sharing, sides, unsettled, type Reviewed } from "./decide.ts";
 import type { Record_ } from "./record.ts";
 
 const claim = (id: string, source_id: string, verdict?: "supported" | "unclear", disputed_by: string[] = []): Reviewed =>
@@ -76,6 +76,16 @@ test("the export writes every notice in the screen's words", () => {
     const one = { ...report, sources: [{ ...report.sources[0], notice }] };
     assert.ok(exportText(one, []).includes(`(1) Paper s1 [${words}]`));
   }
+});
+
+test("markdown and json exports keep lines, states and sources", () => {
+  const md = exportMarkdown(report, []);
+  assert.ok(md.startsWith(`# ${report.title}`));
+  assert.ok(md.includes("## Sources"));
+  const parsed = JSON.parse(exportJson(report, [])) as { title: string; lines: { id: string }[]; dropped_lines: number[]; sources: { id: string }[] };
+  assert.equal(parsed.title, report.title);
+  assert.equal(parsed.lines.length + parsed.dropped_lines.length, report.lines.length);
+  assert.equal(parsed.sources.length, report.sources.length);
 });
 
 test("a line is marked only when the user, not an agent, last reviewed its quotes as unclear", () => {
