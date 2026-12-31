@@ -1,6 +1,7 @@
 //! Finds papers, checks them for retractions and pulls claims out of them.
 
 mod arxiv;
+mod bm25;
 mod discovery;
 mod draft;
 mod draft_file;
@@ -16,12 +17,13 @@ mod researcher;
 mod retraction;
 mod text;
 
+pub use bm25::select_passages;
 pub use discovery::Discovery;
 pub use draft::{
     Draft, DraftLine, DraftRef, find_dois, parse_draft, parse_refs, read_lines, split_draft,
 };
 pub use draft_file::{
-    MAX_DRAFT_BYTES, read_docx_draft, read_draft_bytes, read_pdf_draft, read_pdf_text,
+    MAX_DRAFT_BYTES, read_docx_draft, read_draft_bytes, read_pdf_draft, read_pdf_text, text_quality,
 };
 pub use extract::extract;
 pub use http::{Fetch, Page, Web};

@@ -54,7 +54,38 @@ pub fn read_pdf_text(bytes: &[u8]) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("the PDF holds no readable text".into());
     }
+    if text.split_whitespace().count() >= 20 && text_quality(&text) < 0.25 {
+        return Err(
+            "the PDF text looks garbled (broken font encoding); paste the text instead".into(),
+        );
+    }
     Ok(text)
+}
+
+/// Share (0..=1) of whitespace tokens that look like real words.
+/// Adapted from Team Outliers' `ResearchOS` (`pdf/layout.py`) to flag PDFs
+/// whose embedded fonts lack a valid Unicode mapping.
+pub fn text_quality(text: &str) -> f32 {
+    let mut total = 0u32;
+    let mut good = 0u32;
+    for tok in text.split_whitespace() {
+        total += 1;
+        let len = tok.chars().count();
+        let letters = tok.chars().filter(|c| c.is_alphabetic()).count();
+        let has_vowel = tok.chars().any(|c| {
+            matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+                || ('\u{0900}'..='\u{097F}').contains(&c)
+        });
+        let has_word = letters >= 2 && letters * 10 >= len * 7 && has_vowel;
+        if has_word {
+            good += 1;
+        }
+    }
+    if total == 0 {
+        0.0
+    } else {
+        good as f32 / total as f32
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
