@@ -10,6 +10,7 @@ use crate::discovery::Discovery;
 use crate::extract::extract;
 use crate::http::Fetch;
 use crate::includes::{IncludesCheck, ReportPaper, find_includes};
+use crate::library::Library;
 use crate::lookup::Found;
 use crate::paper::Paper;
 use crate::retraction::{Crossref, Status, Why};
@@ -22,6 +23,7 @@ pub struct Researcher<H, T: Transport> {
     http: H,
     models: Arc<Models<T>>,
     discovery: Discovery,
+    library: Library,
     crossref: Crossref,
     statuses: Mutex<HashMap<String, Status>>,
     reasons: Mutex<HashMap<String, String>>,
@@ -29,10 +31,12 @@ pub struct Researcher<H, T: Transport> {
 
 impl<H: Fetch, T: Transport> Researcher<H, T> {
     pub fn new(http: H, models: Arc<Models<T>>, discovery: Discovery) -> Self {
+        let library = Library::new(discovery.openalex_key.clone());
         Self {
             http,
             models,
             discovery,
+            library,
             crossref: Crossref::default(),
             statuses: Mutex::default(),
             reasons: Mutex::default(),
@@ -101,6 +105,23 @@ impl<H: Fetch, T: Transport> Researcher<H, T> {
                 }
                 Err(e) => last_err = Some(e),
             }
+        }
+        match self
+            .library
+            .open(&self.http, paper.doi.as_deref(), Some(&paper.link))
+            .await
+        {
+            Ok(opened) => {
+                let found = extract(&self.models, id, &opened.text).await?;
+                if found.is_empty() {
+                    self.reasons
+                        .lock()
+                        .unwrap()
+                        .insert(id.to_string(), "opened, no claims found".to_string());
+                }
+                return Ok(found);
+            }
+            Err(e) => last_err = last_err.or(Some(e)),
         }
         if let Some(err) = last_err {
             self.reasons
@@ -173,7 +194,7 @@ impl<H: Fetch, T: Transport> Search for Researcher<H, T> {
             }
         }
         match failed {
-            Some(error) if sources.iter().all(|s| s.problem.is_some()) => Err(error),
+            Some(error) if sources.is_empty() => Err(error),
             _ => Ok((sources, claims)),
         }
     }

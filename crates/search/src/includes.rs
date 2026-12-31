@@ -49,7 +49,7 @@ fn normalize_hyphens(s: &str) -> String {
 pub fn is_review(title: &str) -> bool {
     static REVIEW_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)\b(?:meta-?\s?analy(?:sis|ses|tic(?:al)?)|systematic review|scoping review|literature review|umbrella review|narrative review|review of\b|evidence synthesis|research synthesis|systematic synthesis)\b",
+            r"(?i)\b(?:meta-?\s?analy(?:sis|ses|tic(?:al)?)|systematic reviews?|scoping reviews?|literature reviews?|umbrella reviews?|narrative reviews?|review of\b|evidence synthesis|research synthesis|systematic synthesis)\b",
         )
         .unwrap()
     });
@@ -227,4 +227,15 @@ pub async fn find_includes(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_review_matches_plural_systematic_reviews() {
+        assert!(is_review("An overview of systematic reviews on AI tutors"));
+        assert!(is_review("Scoping reviews in higher education"));
+    }
 }

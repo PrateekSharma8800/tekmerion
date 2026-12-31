@@ -54,6 +54,6 @@ the user to read.
 - No quote is shown as `not_supported`, and a quote that could not be matched as `unclear`. A paper that would not open is `could_not_open`. A paper longer than 60,000 characters with no quote found is `unclear`.
 - The draft's words are never changed. `suggest_repairs` and crossing out work as for a written report.
 - The caller says whether the providers don't train on the text (`private_ai`). If not, nothing is sent.
-- The caller gives the lines and references (#31) and, through `Papers`, opens the papers. No route in `app` calls this yet.
+- The caller gives the lines and references (#31) and, through `Papers`, opens the papers. Called by `POST /api/reports/{report}/check` in `crates/app`.
 
 Try it with made-up text: `cargo run -p agents --example draft`.

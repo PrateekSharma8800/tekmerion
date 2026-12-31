@@ -72,7 +72,9 @@ impl Crossref {
         let mut known: HashMap<String, Status> = HashMap::new();
         let plain = |d: &&String| {
             // A comma ends a DOI in a search.
-            d.len() <= MAX_IN_MANY && !d.contains(|c: char| c == ',' || c.is_whitespace())
+            !d.is_empty()
+                && d.len() <= MAX_IN_MANY
+                && !d.contains(|c: char| c == ',' || c.is_whitespace())
         };
         let together: Vec<&String> = dois.iter().filter(plain).collect();
         for some in together.chunks(MANY).filter(|some| some.len() >= FEW) {
