@@ -268,3 +268,56 @@ fn an_uncited_claim_too_long_for_the_record_is_left_out() {
     run.lines[2].claims = vec!["long".into()];
     assert!(publish(&run, &Record::in_memory().unwrap()).is_err());
 }
+
+struct DupSearch;
+
+impl Search for DupSearch {
+    async fn find(&self, _targets: &[String]) -> Result<(Vec<Source>, Vec<Claim>), Error> {
+        let source = Source {
+            id: "found-1".into(),
+            title: "Duplicate test paper".into(),
+            doi: Some("10.1000/dup-test".into()),
+            ..Source::default()
+        };
+        let mut c1 = claim("f1", "found-1");
+        c1.quote = "same exact quote from paper".into();
+        let mut c2 = claim("f2", "found-1");
+        c2.quote = "same exact quote from paper".into();
+        Ok((vec![source], vec![c1, c2]))
+    }
+}
+
+#[tokio::test]
+async fn find_proof_skips_duplicate_source_quote_pairs_in_same_batch() {
+    let record = Record::in_memory().unwrap();
+    let id = publish(&finished(), &record).unwrap();
+    record.cross_out(&id, "s1", true, Who::User).unwrap();
+    record.cross_out(&id, "s2", true, Who::User).unwrap();
+
+    let m = models(vec![json!({ "lines": [] })]);
+    let _ = find_proof(&m, Tier::Lite, &DupSearch, &record, &id).await;
+    let report = record.get(&id).unwrap();
+    let matching = report
+        .claims
+        .iter()
+        .filter(|c| c.quote == "same exact quote from paper")
+        .count();
+    assert_eq!(matching, 1);
+}
+
+#[tokio::test]
+async fn analyst_link_deduplicates_rests_on_across_entries() {
+    let m = models(vec![json!({
+        "links": [
+            { "id": "l2", "rests_on": ["l1", "l1", "l2", "l3"] },
+            { "id": "l2", "rests_on": ["l1"] },
+        ]
+    })]);
+    let mut lines = vec![
+        line("l1", &["c1"], &[]),
+        line("l2", &["c2"], &[]),
+        line("l3", &["c3"], &[]),
+    ];
+    link(&m, &mut lines).await.unwrap();
+    assert_eq!(lines[1].rests_on, vec!["l1"]);
+}

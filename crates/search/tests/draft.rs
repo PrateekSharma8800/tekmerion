@@ -515,3 +515,62 @@ fn flattened_entries_can_follow_page_numbers_or_links() {
     assert_eq!(draft.refs.len(), 3);
     assert_eq!(draft.refs[0].text, "Rao, M. (2024). Journal, 125.");
 }
+
+#[test]
+fn multilingual_glued_and_flattened_headings_are_found() {
+    let glued = "Los estudios coinciden [1]. Referencias\n\n\
+        [1] Rao, M. (2024). Un estudio. 10.1000/es";
+    let d1 = parse_draft(glued);
+    assert_eq!(d1.refs.len(), 1);
+    assert_eq!(d1.lines[0].cites, [1]);
+
+    let flattened = "Agreed (Rao, 2024; Chen, 2023).\n\
+        Journal 12 (2026)  ReferenciasRao, M. (2024). First.  Chen, S. (2023). Second.";
+    let d2 = parse_draft(flattened);
+    assert_eq!(d2.refs.len(), 2);
+    assert_eq!(d2.lines[0].cites, [1, 2]);
+}
+
+#[test]
+fn numbered_entries_accept_full_given_names_and_year_at_end() {
+    let full = "[1] Rao, Meera, & Das, Arjun (2024). First study. 10.1000/a\n\
+                [2] Iyer, Kavita (2023). Second study. 10.1000/b";
+    assert_eq!(
+        cited("Agreed (Rao & Das, 2024; Iyer, 2023).", full),
+        [(vec![1, 2], vec![])]
+    );
+
+    let year_end = "[1] Rao, M. Title of the paper. Journal Name, 2024. https://doi.org/10.1000/a\n\
+                    [2] Iyer, K. Another paper. Science, 2023.";
+    assert_eq!(
+        cited("Agreed (Rao, 2024; Iyer, 2023).", year_end),
+        [(vec![1, 2], vec![])]
+    );
+}
+
+#[test]
+fn trailing_access_note_stays_attached_to_previous_reference() {
+    let list = "Rao, M. (2024). Report. https://example.org/report\n\
+                [Accessed 12 Jan 2025]\n\
+                Chen, S. (2023). Second. https://doi.org/10.1000/b";
+    let draft = parse_draft(&format!(
+        "Agreed (Rao, 2024; Chen, 2023).\n\nReferences\n{list}"
+    ));
+    assert_eq!(draft.refs.len(), 2);
+    assert!(draft.refs[0].text.contains("Accessed 12 Jan 2025"));
+    assert_eq!(draft.refs[1].dois, ["10.1000/b"]);
+}
+
+#[test]
+fn multi_author_citations_disambiguate_beyond_second_author() {
+    let list = "Iyer, K., Rao, M., & Das, P. (2022). First.\n\
+                Iyer, K., Rao, M., & Gupta, S. (2022). Second.";
+    assert_eq!(
+        cited("It holds (Iyer, Rao, & Das, 2022).", list),
+        [(vec![1], vec![])]
+    );
+    assert_eq!(
+        cited("It holds (Iyer, Rao, & Gupta, 2022).", list),
+        [(vec![2], vec![])]
+    );
+}
