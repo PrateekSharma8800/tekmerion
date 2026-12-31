@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
 import { approve, ask, cantSend, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
+import { stripPii } from "../../lib/pii";
 import type { Run as Snapshot } from "../../lib/run";
 import { addRun, fromRuns, openSavedRun } from "../../lib/watch";
 import { AccountButton } from "../sentry/account-button";
@@ -66,6 +67,8 @@ function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
   const [why, setWhy] = useState("");
+  const [note, setNote] = useState("");
+  const textBox = useRef<HTMLTextAreaElement>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -102,7 +105,17 @@ function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string
         ) : (
           <>
             <label>Title, if you like<input name="title" /></label>
-            <label>Your draft, with its list of references<textarea name="text" rows={10} maxLength={500000} /></label>
+            <label>Your draft, with its list of references<textarea ref={textBox} name="text" rows={10} maxLength={500000} /></label>
+            <button type="button" className="check-back" onClick={() => {
+              const el = textBox.current;
+              if (!el || !el.value.trim()) return setNote("Paste text first to remove personal details.");
+              const got = stripPii(el.value);
+              if (!got.spans.length) return setNote("No email, phone, Aadhaar, PAN, GSTIN, UPI ID or address pattern found. Check the text yourself too.");
+              el.value = got.redacted;
+              const list = Object.entries(got.counts).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
+              setNote(`Removed in this browser: ${list}. Check the text before sending—unusual items can still remain.`);
+            }}>Remove personal details (in browser)</button>
+            {note && <p role="status">{note}</p>}
             <label>Or a Word or PDF file, up to 10 MB<input name="file" type="file" accept=".docx,.pdf" /></label>
           </>
         )}
