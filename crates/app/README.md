@@ -68,6 +68,7 @@ If a review already counted a study, a line that cites both rests on one thing. 
 - One report can use 1,000,000 AI tokens and one day 5,000,000, for all users together. `TEKMERION_REPORT_TOKENS` and `TEKMERION_DAY_TOKENS` change that. The day is in UTC. Deleting a run does not give back tokens to either budget. A request that is already on its way when a limit is reached still finishes.
 - `TEKMERION_ALERT_URL` is a Slack or Discord webhook that hears about failures. The log and the alerts hold fixed words and a job's id, never a user's text or a key.
 - `TEKMERION_WRITER=flash` writes with the better model, which has 20 free requests a day.
+- Optional OpenAI-compatible fallbacks with per-route cooldowns (60s transient, 10m auth/quota) kick in when Gemini or Groq fails or hits a limit: `NVIDIA_API_KEY` (`NVIDIA_MODEL`), `OPENROUTER_API_KEY` (`OPENROUTER_MODEL`), and `LOCAL_LLM_URL` (`LOCAL_LLM_KEY`, `LOCAL_LLM_MODEL` — e.g. Ollama or `ekido-inference` `/v1/chat/completions`).
 
 ## Saving a draft
 
