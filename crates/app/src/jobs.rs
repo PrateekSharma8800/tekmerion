@@ -141,6 +141,10 @@ impl<T: Transport + 'static, H: Fetch + 'static> Jobs<T, H> {
         })
     }
 
+    pub fn set_fallbacks(&self, routes: Vec<agents::Fallback>) {
+        self.team.models.set_fallbacks(routes);
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
