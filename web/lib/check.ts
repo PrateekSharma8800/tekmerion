@@ -1,9 +1,11 @@
 // The start screen's calls to the backend (crates/app/README.md), and what to show first.
+import type { Run } from "./run";
+
 export type Notice = "not_checked" | "not_found" | "none_found" | "corrected" | "concern" | "retracted";
 export type Source = { id: string; title: string; doi: string | null; url: string | null; notice: Notice; crossed_out?: boolean };
 export type Claim = { id: string; source_id: string; quote: string };
 export type Line = { id: string; text: string; claims: string[]; dropped?: boolean };
-export type Report = { id: string; title: string; sources: Source[]; claims: Claim[]; lines: Line[] };
+export type Report = { id: string; title: string; saved_run?: string | null; sources: Source[]; claims: Claim[]; lines: Line[] };
 export type State = "stands" | "not_checked" | "falls" | "check_again" | "no_source" | "dropped";
 export type Standing = { line: string; state: State };
 export type Job = {
@@ -11,9 +13,9 @@ export type Job = {
   state: "queued" | "working" | "needs_user" | "paused" | "failed" | "done";
   message: string | null;
   report: string | null;
-  run?: { state: unknown; plan: string[] } | null;
+  run?: Run | null;
 };
-export type Got<T> = { ok: true; data: T } | { ok: false; why: string };
+export type Got<T> = { ok: true; data: T } | { ok: false; why: string; status?: number };
 
 export const NO_ANSWER = "We couldn’t reach the server. Try again in a moment.";
 
@@ -23,7 +25,7 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<Got
     // 204 has no body, and "null" is an answer too: undefined means it couldn't be read.
     const said = (res.status === 204 ? null : await res.json().catch(() => undefined)) as (T & { error?: string }) | undefined;
     if (res.ok && said !== undefined) return { ok: true, data: said as T };
-    return { ok: false, why: said?.error ?? NO_ANSWER };
+    return { ok: false, why: said?.error ?? NO_ANSWER, status: res.status };
   } catch {
     return { ok: false, why: NO_ANSWER };
   }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { getSession, type Session } from "../../lib/account";
 import { approve, ask, cantSend, getRun, NO_ANSWER, resume, saveFile, saveText, type Job } from "../../lib/check";
 import type { Run as Snapshot } from "../../lib/run";
@@ -33,7 +33,7 @@ export default function Check() {
     return () => removeEventListener("hashchange", read);
   }, []);
 
-  const go = (hash: string) => { location.hash = hash; };
+  const go = useCallback((hash: string) => { location.hash = hash; }, []);
 
   return (
     <div className="sx check">
@@ -115,6 +115,11 @@ function Start({ go, replaces }: { go: (hash: string) => void; replaces?: string
           <input type="file" accept=".json,application/json" onChange={async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            if (file.size > 8_000_000) {
+              setWhy("This saved run is larger than 8 MB.");
+              e.target.value = "";
+              return;
+            }
             setWhy("");
             const got = await openSavedRun(await file.text());
             if (got.ok) go(`steps=${got.data.id}`);
@@ -147,7 +152,7 @@ function Run({ id, go }: { id: string; go: (hash: string) => void }) {
       }
       setWhy("");
       setJob(got.data);
-      const run = got.data.run as Snapshot | null | undefined;
+      const run = got.data.run;
       if (run) setSeen((before) => addRun(before, run));
       if (got.data.state === "done" && got.data.report) go(`report=${got.data.report}`);
       else if (got.data.state === "queued" || got.data.state === "working") timer = setTimeout(look, 3000);

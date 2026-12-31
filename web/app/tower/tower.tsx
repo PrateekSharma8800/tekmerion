@@ -33,16 +33,19 @@ export default function Tower() {
   const [asking, setAsking] = useState(false);
   const running = useRef<AbortController>(null);
   const result = useRef<HTMLHeadingElement>(null);
+  const shouldScroll = useRef(false);
 
   useEffect(() => () => running.current?.abort(), []);
   useEffect(() => {
-    if (!checked) return;
+    if (!checked || !shouldScroll.current) return;
+    shouldScroll.current = false;
     result.current?.focus({ preventScroll: true });
     result.current?.scrollIntoView({ block: "start" });
   }, [checked]);
 
-  async function check(draft: string, sample = false) {
+  async function check(draft: string, sample = false, scroll = true) {
     running.current?.abort();
+    shouldScroll.current = scroll;
     setChecked(null);
     setAsking(false);
     setOut(new Set());
@@ -68,6 +71,10 @@ export default function Tower() {
     }
     if (running.current === mine) setAsking(false);
   }
+
+  useEffect(() => {
+    void Promise.resolve().then(() => check(SAMPLE, true, false));
+  }, []);
 
   const toggle = (id: number) => setOut((now) => {
     const next = new Set(now);

@@ -20,11 +20,8 @@ Both layouts have a dark and a light theme and share their pieces (`app/sentry/`
 team, after a smart home app design; all drawing is done here in code. Red Hat Text is under the SIL Open Font
 License (`app/fonts/`).
 
-The report is a sample written by hand (`lib/sample-report.ts`). No AI runs in it, and it isn't connected to the
-backend yet. The cross-out rule in `lib/judge.ts` is a copy of the prototype's, to be replaced by the backend's
-answer once #4 is done. The data shape in `lib/types.ts` follows the proposal in #3, which isn't agreed yet.
-The agent view plays a mock run written by hand (`lib/sample-run.ts`). It takes a list of saved steps, one `Run`
-each (`lib/run.ts`, copied from `crates/agents`), so a real saved run plays the same way.
+`/check`, `/tower#report=<id>`, `/shared#<key>`, and `/sign-in` talk to the live backend through `/api`.
+The showcase screens (`/`, `/agents`, `/mobile`) play a hand-written sample (`lib/sample-report.ts`, `lib/sample-run.ts`), and the home demo checks its DOIs live against Crossref. `/tower` opens with a sample tower ready so visitors can pull a paper out immediately without signing in.
 
     npm install
     npm run dev      # http://localhost:3000

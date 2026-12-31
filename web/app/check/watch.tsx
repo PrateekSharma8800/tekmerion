@@ -59,7 +59,7 @@ export default function Watch({ id }: { id: string }) {
     void Promise.all([readLog(id), getReport(id)]).then(([log, report]) => {
       if (!log.ok) return setWhy(log.why);
       if (!report.ok) return setWhy(report.why);
-      setGot({ steps: fromLog(log.data), title: report.data.title, saved: (report.data as { saved_run?: string | null }).saved_run ?? null });
+      setGot({ steps: fromLog(log.data), title: report.data.title, saved: report.data.saved_run ?? null });
     });
   }, [id]);
 
