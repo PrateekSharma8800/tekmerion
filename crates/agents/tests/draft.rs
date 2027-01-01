@@ -274,3 +274,26 @@ async fn no_origin_is_saved_for_a_draft() {
         .unwrap();
     assert_eq!(record.get(&id).unwrap().judge()[0].state, State::Stands);
 }
+
+#[tokio::test]
+async fn check_draft_without_links_skips_the_analyst() {
+    let lines = [line("Tests help memory.", &[]), line("So test often.", &[])];
+    let record = Record::in_memory().unwrap();
+    // No Gemini link reply queued: calling `link` would panic.
+    let id = check_draft_without_links(
+        &models(Vec::new()),
+        &Shelf,
+        &record,
+        None,
+        "Draft",
+        &lines,
+        &[],
+        true,
+    )
+    .await
+    .unwrap();
+    let report = record.get(&id).unwrap();
+    assert_eq!(report.lines.len(), 2);
+    assert!(report.lines[0].rests_on.is_empty());
+    assert!(report.lines[1].rests_on.is_empty());
+}
