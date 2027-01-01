@@ -269,40 +269,77 @@ fn an_uncited_claim_too_long_for_the_record_is_left_out() {
     assert!(publish(&run, &Record::in_memory().unwrap()).is_err());
 }
 
-struct DupSearch;
-
-impl Search for DupSearch {
-    async fn find(&self, _targets: &[String]) -> Result<(Vec<Source>, Vec<Claim>), Error> {
-        let source = Source {
-            id: "found-1".into(),
-            title: "Duplicate test paper".into(),
-            doi: Some("10.1000/dup-test".into()),
-            ..Source::default()
-        };
-        let mut c1 = claim("f1", "found-1");
-        c1.quote = "same exact quote from paper".into();
-        let mut c2 = claim("f2", "found-1");
-        c2.quote = "same exact quote from paper".into();
-        Ok((vec![source], vec![c1, c2]))
-    }
-}
-
 #[tokio::test]
-async fn find_proof_skips_duplicate_source_quote_pairs_in_same_batch() {
+async fn duplicate_quotes_in_one_search_batch_are_saved_once() {
+    struct DuplicateSearch;
+    impl Search for DuplicateSearch {
+        async fn find(&self, _: &[String]) -> Result<(Vec<Source>, Vec<Claim>), Error> {
+            let source = Source {
+                id: "new-1".into(),
+                title: "New paper".into(),
+                doi: Some("10.1000/new".into()),
+                ..Source::default()
+            };
+            let first = Claim {
+                id: "dup-1".into(),
+                text: "First wording".into(),
+                quote: "exact shared quote".into(),
+                source_id: "new-1".into(),
+                review: None,
+            };
+            let second = Claim {
+                id: "dup-2".into(),
+                text: "Second wording".into(),
+                quote: "exact shared quote".into(),
+                source_id: "new-1".into(),
+                review: None,
+            };
+            Ok((vec![source], vec![first, second]))
+        }
+    }
+
+    struct BothFake;
+    impl Transport for BothFake {
+        async fn post(&self, url: &str, _: &[(&str, String)], _: &Value) -> Result<Reply, String> {
+            let body = if url.contains("groq") {
+                json!({ "choices": [{ "finish_reason": "stop",
+                    "message": { "content": json!({ "answers": [] }).to_string() } }] })
+            } else {
+                json!({ "status": "completed", "steps": [{ "type": "model_output",
+                    "content": [{ "type": "text", "text": json!({ "lines": [] }).to_string() }] }] })
+            };
+            Ok(Reply {
+                status: 200,
+                retry_after: None,
+                body,
+            })
+        }
+    }
+
     let record = Record::in_memory().unwrap();
     let id = publish(&finished(), &record).unwrap();
+    let before = record.get(&id).unwrap().claims.len();
+    // Cross out both sources so every line falls and `find_proof` triggers search.
     record.cross_out(&id, "s1", true, Who::User).unwrap();
     record.cross_out(&id, "s2", true, Who::User).unwrap();
-
-    let m = models(vec![json!({ "lines": [] })]);
-    let _ = find_proof(&m, Tier::Lite, &DupSearch, &record, &id).await;
-    let report = record.get(&id).unwrap();
-    let matching = report
+    let m = Models::new(
+        BothFake,
+        Keys {
+            gemini: Some("test".into()),
+            groq: Some("test".into()),
+        },
+    );
+    find_proof(&m, Tier::Lite, &DuplicateSearch, &record, &id)
+        .await
+        .unwrap();
+    let after = record.get(&id).unwrap();
+    let matching = after
         .claims
         .iter()
-        .filter(|c| c.quote == "same exact quote from paper")
+        .filter(|c| c.quote == "exact shared quote")
         .count();
     assert_eq!(matching, 1);
+    assert_eq!(after.claims.len(), before + 1);
 }
 
 #[tokio::test]
