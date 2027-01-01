@@ -8,11 +8,16 @@ export type Line = { id: string; text: string; claims: string[]; dropped?: boole
 export type Report = { id: string; title: string; saved_run?: string | null; sources: Source[]; claims: Claim[]; lines: Line[] };
 export type State = "stands" | "not_checked" | "falls" | "check_again" | "no_source" | "dropped";
 export type Standing = { line: string; state: State };
+export type JobKind = "report" | "repair" | "check" | "second" | "pdf";
+export type SecondLine = { line: string; backs: string[]; against: string[] };
+export type SecondFound = { lines: SecondLine[]; left: string[] };
 export type Job = {
   id: string;
+  kind?: JobKind;
   state: "queued" | "working" | "needs_user" | "paused" | "failed" | "done";
   message: string | null;
   report: string | null;
+  found?: SecondFound | null;
   run?: Run | null;
 };
 export type Got<T> = { ok: true; data: T } | { ok: false; why: string; status?: number };
@@ -47,6 +52,7 @@ export function saveFile(file: File, title: string, replaces?: string) {
 export const cantSend = (file: { size: number }) =>
   !file.size ? "This file is empty. Choose another one." : file.size > 10_000_000 ? "This file is larger than 10 MB. Paste the text of your draft instead." : null;
 export const ask = (question: string) => call<Job>("/api/runs", json("POST", { question }));
+export const listRuns = () => call<Job[]>("/api/runs");
 export const getRun = (id: string) => call<Job>(`/api/runs/${at(id)}`);
 export const approve = (id: string, plan: string[]) => call<Job>(`/api/runs/${at(id)}/plan`, json("PUT", { plan }));
 export const resume = (id: string) => call<Job>(`/api/runs/${at(id)}/resume`, { method: "POST" });

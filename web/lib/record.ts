@@ -1,11 +1,11 @@
 // A saved report as a tower. What stands and what falls is the backend's answer, never worked out here.
-import { call, type Claim, type Job, type Line, type Notice, type Source, type State } from "./check.ts";
+import { call, type Claim, type Job, type Line, type Notice, type SecondFound, type SecondLine, type Source, type State } from "./check.ts";
 import { shortName, type Paper, type Tower } from "./tower.ts";
 
 export type RecordSource = Source & { authors: string[]; year: number | null; includes: string[]; crossed_out: boolean };
 export type Suggestion = { text: string; claims: string[] };
 export type RecordLine = Line & { rests_on: string[]; suggestion?: Suggestion | null };
-export type Record_ = { id: string; title: string; saved_run?: string | null; sources: RecordSource[]; claims: Claim[]; lines: RecordLine[] };
+export type Record_ = { id: string; kind?: "draft" | "question"; title: string; saved_run?: string | null; sources: RecordSource[]; claims: Claim[]; lines: RecordLine[] };
 export type Judged = { line: string; state: State; left: string[]; gone: string[]; because: string[] };
 export type Leaning = { source: string; falls: string[]; check: string[] };
 export type Place = { state: "stands" | "falls" | "check" | "not_checked"; on: number; at: number };
@@ -89,6 +89,59 @@ export const dropSuggestion = (id: string, line: string) =>
   call<unknown>(`${path(id)}/lines/${encodeURIComponent(line)}/suggestion`, send("PUT", { suggestion: null }));
 /** Asks the agents to find new proof for the fallen lines. */
 export const repair = (id: string) => call<Job>(`${path(id)}/repairs`, { method: "POST" });
+/** Checks each line of a saved draft against the papers it cites. */
+export const checkDraft = (id: string) => call<Job>(`${path(id)}/check`, { method: "POST" });
+/** Looks for a second paper for standing lines that rest on only one. */
+export const findSecond = (id: string) => call<Job>(`${path(id)}/second`, { method: "POST" });
+/** Adds a suggested claim link to a line without removing its existing links. */
+export const addClaimLink = (report: Record_, line: RecordLine, claimId: string) =>
+  call<unknown>(`${path(report.id)}/lines/${encodeURIComponent(line.id)}/links`, send("PUT", {
+    claims: [...new Set([...line.claims, claimId])],
+    rests_on: line.rests_on,
+  }));
+
+/** Whether this draft already has a check/pdf attempt or saved quotes. */
+export function hasCheckAttempt(jobs: Job[], reportId: string, report: Record_): boolean {
+  if (report.kind === "question") return true;
+  if (report.claims.some((c) => Boolean(c.quote))) return true;
+  return jobs.some((j) => j.report === reportId && (j.kind === "check" || j.kind === "pdf"));
+}
+
+/** Merges prior `second` job results (newest first), keeping the latest `left` count. */
+export function mergeSecond(jobs: Job[], reportId: string): SecondFound | null {
+  const relevant = jobs.filter((j) => j.report === reportId && j.kind === "second" && j.found);
+  if (!relevant.length) return null;
+  const byLine = new Map<string, SecondLine>();
+  // Walk oldest → newest so newer results win per line.
+  for (const job of [...relevant].reverse()) {
+    for (const entry of job.found?.lines ?? []) byLine.set(entry.line, entry);
+  }
+  return { lines: [...byLine.values()], left: relevant[0].found?.left ?? [] };
+}
+
+/** True when all remaining backing sources collapse to one paper via `includes`. */
+export function isSinglePaper(report: Record_, judged: Judged | undefined): boolean {
+  if (!judged || judged.left.length === 0) return false;
+  const first = judged.left[0];
+  const joined = new Set<string>([first]);
+  const linked = (a: string, b: string) => {
+    const sa = report.sources.find((s) => s.id === a);
+    const sb = report.sources.find((s) => s.id === b);
+    return Boolean(sa?.includes.includes(b) || sb?.includes.includes(a));
+  };
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const id of judged.left) {
+      if (joined.has(id)) continue;
+      if ([...joined].some((j) => linked(j, id))) {
+        joined.add(id);
+        grew = true;
+      }
+    }
+  }
+  return joined.size === judged.left.length;
+}
 
 // Two citations that may really be one: a review can already count a study.
 export type Included = { suggestions: { source: string; includes: string }[]; unchecked: { source: string; why: string }[] };
